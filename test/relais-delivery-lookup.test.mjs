@@ -48,6 +48,11 @@ test('retrouve le BL partiel correspondant précisément au colis',async()=>{
   assert.equal((await lookupRelaisDelivery(db,api,{tracking:'YT2600321616006537',bl:'',reference:''})).status,200);
   assert.equal((await lookupRelaisDelivery(db,api,{tracking:'',bl:'SHO00748928',reference:'PO-TEST'})).status,404);
   assert.equal((await lookupRelaisDelivery(db,api,{tracking:'YT1234567890',bl:'',reference:''})).status,404);
+  await db.exec(`UPDATE temu_label_jobs SET status='document_unavailable',result='{"packageInfoResultList":[
+   {"packageSn":"PK-123","trackingNumber":"GFFR26331158260382","shippingLabelStatus":1,"orderSendInfoList":[{"parentOrderSn":"PO-TEST"}]},
+   {"packageSn":"PK-999","trackingNumber":"GFFR26331158260383","shippingLabelStatus":1,"orderSendInfoList":[{"parentOrderSn":"OTHER"}]}]}' WHERE reference='PO-TEST'`);
+  assert.equal((await lookupRelaisDelivery(db,api,{tracking:'GFFR26331158260382',bl:'',reference:''})).status,200);
+  assert.equal((await lookupRelaisDelivery(db,api,{tracking:'GFFR26331158260383',bl:'',reference:''})).status,404);
   await db.exec("UPDATE orders SET erp_status='simulated' WHERE id='o2'");
   assert.equal((await lookupRelaisDelivery(db,api,{tracking:'YT2600321616006537',bl:'',reference:''})).status,404);
   await db.exec("UPDATE orders SET simulation=false WHERE id='o2'");

@@ -21,13 +21,9 @@ export async function lookupRelaisDelivery(db,api,{bl,reference,tracking}){
  const {rows}=await db.query(`
  WITH deliveries AS (
   SELECT o.id AS order_id, o.reference, o.erp_live->'bl' AS bl, NULL::text AS partial_id,
-   COALESCE(o.simulation,false) AS simulation, o.erp_status, COALESCE(c.tracking,'[]'::jsonb) AS production_tracking,
-   COALESCE(c.tracking,'[]'::jsonb)||COALESCE((
-    SELECT jsonb_agg(pkg->>'trackingNumber')
-    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.result->'packageInfoResultList')='array'
-      THEN t.result->'packageInfoResultList' ELSE '[]'::jsonb END) pkg
-    WHERE t.packages ? (pkg->>'packageSn') AND nullif(pkg->>'trackingNumber','') IS NOT NULL
-   ),'[]'::jsonb)||CASE WHEN o.source_payload#>'{externalLabel,active}'='true'::jsonb
+   COALESCE(o.simulation,false) AS simulation, o.erp_status,
+   COALESCE(c.tracking,'[]'::jsonb)||temu.confirmed AS production_tracking,
+   COALESCE(c.tracking,'[]'::jsonb)||temu.tracking||CASE WHEN o.source_payload#>'{externalLabel,active}'='true'::jsonb
       AND jsonb_typeof(o.source_payload#>'{externalLabel,tracking}')='array'
     THEN o.source_payload#>'{externalLabel,tracking}' ELSE '[]'::jsonb END
     ||COALESCE((
@@ -48,7 +44,20 @@ export async function lookupRelaisDelivery(db,api,{bl,reference,tracking}){
     ),'[]'::jsonb) AS tracking
   FROM orders o
   LEFT JOIN carrier_jobs c ON c.order_id=o.id AND c.environment='production' AND c.status='ready'
-  LEFT JOIN temu_label_jobs t ON o.channel='temu' AND t.reference=o.reference AND t.status='complete'
+  LEFT JOIN temu_label_jobs t ON o.channel='temu' AND t.reference=o.reference AND t.status IN ('complete','pending','document_unavailable')
+  CROSS JOIN LATERAL (
+   SELECT COALESCE(jsonb_agg(pkg->>'trackingNumber') FILTER (WHERE t.status='complete' OR proof.confirmed),'[]'::jsonb) AS tracking,
+     COALESCE(jsonb_agg(pkg->>'trackingNumber') FILTER (WHERE proof.confirmed),'[]'::jsonb) AS confirmed
+   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.result->'packageInfoResultList')='array'
+      THEN t.result->'packageInfoResultList' ELSE '[]'::jsonb END) pkg
+   CROSS JOIN LATERAL (SELECT (pkg->>'shippingLabelStatus'='1' OR pkg->>'shipmentConfirmed'='true') AND EXISTS(
+    SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(pkg->'orderSendInfoList')='array' THEN pkg->'orderSendInfoList' ELSE '[]'::jsonb END) item
+    WHERE item->>'parentOrderSn'=o.reference) AS confirmed) proof
+   WHERE t.packages ? (pkg->>'packageSn') AND nullif(pkg->>'trackingNumber','') IS NOT NULL
+    AND (NOT (pkg ? 'orderSendInfoList') OR EXISTS(
+      SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(pkg->'orderSendInfoList')='array' THEN pkg->'orderSendInfoList' ELSE '[]'::jsonb END) item
+      WHERE item->>'parentOrderSn'=o.reference))
+  ) temu
   WHERE NOT o.archived AND NOT o.partial_mode
   UNION ALL
   SELECT o.id,o.reference,p.bl,p.id,COALESCE(o.simulation,false),o.erp_status,

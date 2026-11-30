@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "65c1dcf4d7c0c0fc15bb32eed30a870c82c56321",
-  "reason": "Retrouver un BL réel par le suivi exact de son étiquette production malgré un indicateur de simulation historique."
+  "baseCommit": "49ca5063bff84b9fcfe01d9345d141ad30777ee5",
+  "reason": "Retrouver les suivis TEMU confirmés même lorsque le PDF est indisponible, en vérifiant la commande et le colis exacts."
 }
