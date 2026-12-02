@@ -97,4 +97,5 @@ groups.push(['--test','test/amazon-department-delivery.test.mjs','test/amazon-de
 groups.push(['--test','test/shopify-bc-discounts.test.mjs']);
 groups.push(['--test','test/relais-delivery-lookup.test.mjs']);
 groups.push(['--test','test/temu-eur-pricing.test.mjs']);
+groups.push(['--test','test/temu-pdf-download.test.mjs','test/temu-download-browser.test.mjs']);
 process.exitCode=runTestGroups(groups);
