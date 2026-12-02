@@ -143,7 +143,7 @@ filteredBatchLabels.onclick=async()=>{
     control.dataset.deliveryGroup=id;control.open=expanded.has(id)||(orderRenderData?.partial?.rows||[]).some(d=>d.order_id===id&&d.label_choice==='existing_bl'&&d.status!=='cancelled');
     control.querySelector('summary').title='Afficher ou masquer les livraisons, leurs étiquettes et leurs suivis';
    }
-   for(const row of rows)row.hidden=false;
+   for(const row of rows)row.hidden=!control.open;
   }
  }
  body.addEventListener('toggle',event=>{
