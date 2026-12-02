@@ -15,7 +15,7 @@ function platformStatusHtml(o){
 }
 
 function erplainTrackingHtml(o){
- const bls=o.erplain_tracking_bls||[];
+ const bls=(o.erplain_tracking_bls||[]).filter(b=>!hasAssociatedBlRows(o)||String(b.id)===String(o.erp_live?.bl?.id));
  return bls.length?bls.map(b=>'<span class="erp-status">'+esc(b.label||b.id||'BL')+' · '+esc(erpStatusText(b.status))+'</span>').join('<br>'):'<span class="badge">BL non créé</span>';
 }
 function erplainBlIdentityHtml(o){
@@ -23,13 +23,28 @@ function erplainBlIdentityHtml(o){
  const observed=p&&['verified','draft'].includes(p.status)?p.observedBl:p?.previousBl;
  const matches=p&&String(p.bcId)===String(state.bc?.id)&&String(p.blId)===String(state.bl?.id)&&observed?.status===state.bl?.status&&observed?.label===state.bl?.label;
  const obsolete=matches&&['missing','detached'].includes(p.status);
- const bls=(Array.isArray(o.erplain_tracking_bls)?o.erplain_tracking_bls:state.bl&&state.bl.status!=='unpublished'&&!obsolete?[state.bl]:[]).filter(b=>b.status!=='unpublished');
+ const bls=(Array.isArray(o.erplain_tracking_bls)?o.erplain_tracking_bls:state.bl&&state.bl.status!=='unpublished'&&!obsolete?[state.bl]:[]).filter(b=>b.status!=='unpublished'&&(!hasAssociatedBlRows(o)||String(b.id)===String(state.bl?.id)));
  const current=o.partial_mode?'<span class="erp-reference">BL par livraison</span>':bls.length?bls.map(b=>'<span class="erp-reference">'+esc(b.label||b.id)+'</span><small class="erp-status" data-status="'+esc(b.status)+'">'+esc(erpStatusText(b.status))+'</small>').join(''):'<span class="erp-reference">—</span><small data-bl-identity="unconfirmed">'+(obsolete?'Ancien BL absent ou détaché':state.bl?.status==='unpublished'?'Brouillon · numéro non confirmé':'Non créé')+'</small>';
  const prior=obsolete?state.bl:state.blIdentityRepairs?.at(-1)?.previousBl;
  return current+(prior?'<details data-bl-identity-history><summary>Ancienne référence BL</summary>'+esc(prior.label||prior.id)+' · historique conservé</details>':'');
 }
 
-function erplainDisplayLines(o){return o.source_payload?.erplainImported===true&&o.source_payload?.account==='live'&&!o.partial_mode&&Array.isArray(o.sku_lines)?o.sku_lines:o.erp_live?.documentSource?.lines;}
+function orderBlDocuments(o){const rows=o.erp_live?.documentSource?.shippingOrders||o.erp_live?.bc?.shipping_orders?.data||[];return [...new Map(rows.filter(b=>b.id&&b.status!=='unpublished').map(b=>[String(b.id),b])).values()];}
+function visibleBlDeliveries(orders,deliveries){
+ const result=deliveries.map(d=>({...d}));
+ for(const o of orders){
+  for(const bl of orderBlDocuments(o)){
+   const known=result.filter(d=>d.order_id===o.id&&String(d.bl?.id)===String(bl.id));
+   const selection=(bl.line_items||[]).filter(l=>l.variant).map(l=>({sku:l.variant.sku,quantity:l.quantity}));
+   if(known.length){for(const d of known){d.bl=bl;if(Array.isArray(bl.line_items))d.selection=selection;}continue;}
+   if(String(bl.id)===String(o.erp_live?.bl?.id))continue;
+   result.push({id:'display-bl:'+o.id+':'+bl.id,order_id:o.id,reference:o.reference,channel:o.channel,recipient:bl.shipping_address?.label||o.recipient,address:o.address,erp_live:o.erp_live,bl,selection,status:bl.status==='cancelled'?'cancelled':'observed',created_at:bl.created_at||o.source_date,tracking:[],documents:0,extra_parcels:[],display_only:true});
+  }
+ }
+ return result;
+}
+function hasAssociatedBlRows(o){return !o.partial_mode&&(orderBlDocuments(o).length>1||(orderRenderData?.partial?.rows||[]).some(d=>d.order_id===o.id&&d.label_choice==='existing_bl'&&d.status!=='cancelled'));}
+function erplainDisplayLines(o){if(hasAssociatedBlRows(o)&&Array.isArray(o.erp_live?.bl?.line_items))return o.erp_live.bl.line_items.filter(l=>l.variant).map(l=>({sku:l.variant.sku,quantity:l.quantity}));return o.source_payload?.erplainImported===true&&o.source_payload?.account==='live'&&!o.partial_mode&&Array.isArray(o.sku_lines)?o.sku_lines:o.erp_live?.documentSource?.lines;}
 function canRestartCancelledDelivery(o){return !o.partial_mode&&!!o.erp_live?.bc?.id&&o.erp_live.bc.status==='active'&&o.erp_live?.bl?.status==='cancelled'&&!['temu','relay'].includes(o.channel);}
 let partialVisibleOrders=new Map();
 function erplainBlHistoryHtml(o){

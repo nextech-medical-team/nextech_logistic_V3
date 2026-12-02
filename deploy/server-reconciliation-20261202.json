@@ -1,0 +1,45 @@
+{
+  "baseCommit": "b95ad232b29de729a69daada0c83c05ee2f18e3a",
+  "scope": "application_sources_only",
+  "businessWrites": 0,
+  "decisions": [
+    {
+      "path": "public/app.js",
+      "serverSha256": "fa36de0d1d992744ac6b0288a48b41d4b47868c4105674d1bb21702c8ab4e554",
+      "gitSha256": "cab9ee93c012375eac04c5ca02a85c029cf5863bb908f9ce2925e26f326df347",
+      "decision": "preserve_server_fix_normalize_line_endings"
+    },
+    {
+      "path": "public/improvements.js",
+      "serverSha256": "7504d1c4151fd458c3e2b6fd98fa19c61a4a9910e9ba9a20cf599635da80faaf",
+      "gitSha256": "7504d1c4151fd458c3e2b6fd98fa19c61a4a9910e9ba9a20cf599635da80faaf",
+      "decision": "preserve_server_exact"
+    },
+    {
+      "path": "src/existing-bl-label.mjs",
+      "serverSha256": "dd0b0f3e76c8391290acc3231c512b4d95e203d52ce12da7ab94c04ef3f9cce4",
+      "gitSha256": "dd0b0f3e76c8391290acc3231c512b4d95e203d52ce12da7ab94c04ef3f9cce4",
+      "decision": "preserve_server_exact"
+    },
+    {
+      "path": "src/label-sku-copy.mjs",
+      "serverSha256": "83e650abba464a5b3e459dd71162e6de56eb98c3c52578d317a1f28de0eeef56",
+      "gitSha256": "83e650abba464a5b3e459dd71162e6de56eb98c3c52578d317a1f28de0eeef56",
+      "decision": "preserve_server_exact"
+    },
+    {
+      "path": "src/shopify-relay-source.mjs",
+      "serverSha256": "efbfff5b0446c4b6c8dcba1c9b16c3c8ed5780612d964a976c4d2cd761d9dc95",
+      "gitSha256": "efbfff5b0446c4b6c8dcba1c9b16c3c8ed5780612d964a976c4d2cd761d9dc95",
+      "decision": "preserve_server_exact"
+    }
+  ],
+  "validation": [
+    "existing-bl-label",
+    "shopify-relay-source",
+    "shopify-relay-integration",
+    "temu-label-bl",
+    "bl-identity",
+    "static-entry-assets"
+  ]
+}

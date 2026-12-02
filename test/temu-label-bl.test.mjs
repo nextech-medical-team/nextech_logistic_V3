@@ -69,7 +69,7 @@ test('v1 copies migrate their bottom BL strip into the header without adding lab
 
 test('served TEMU labels use the correct parent, grouped and partial BL while keeping saved SKU editions',async t=>{
  const e=new PGlite(),calls=[],db={query:async(q,p)=>{calls.push(q);return e.query(q,p);},exec:q=>e.exec(q)};t.after(()=>e.close());
- await e.exec(`CREATE TABLE orders(id text PRIMARY KEY,reference text,channel text,erp_live jsonb,carrier text,address jsonb,transport_choice text,parcel_count int,partial_mode boolean);
+ await e.exec(`CREATE TABLE orders(id text PRIMARY KEY,reference text,channel text,erp_live jsonb,carrier text,address jsonb,transport_choice text,parcel_count int,partial_mode boolean,source_date timestamptz,received_at timestamptz,source_payload jsonb);
  CREATE TABLE temu_label_jobs(reference text PRIMARY KEY,result jsonb);
  CREATE TABLE lines(id text,order_id text,source_line text,source_sku text,quantity numeric,target_sku text,target_quantity numeric);
  CREATE TABLE mappings(channel text,source_sku text,target_sku text,source_qty numeric,target_qty numeric);
@@ -111,4 +111,13 @@ test('served TEMU labels use the correct parent, grouped and partial BL while ke
   const text=await texts(await currentPartialSkuPdf(db,raw,'partial',0));assert(text.some(x=>x.includes(ref+' | BL : SHO00000999')));assert(!text.some(x=>x.includes('SHO00000001')));
   await e.query("UPDATE partial_deliveries SET carrier='gls' WHERE id='partial'");assert.deepEqual(await currentPartialSkuPdf(db,raw,'partial',0),raw);
  });
+});
+
+test('associated GOFO label prints its own BL and selection while retaining carrier content',async()=>{
+ const doc=await PDFDocument.create();doc.addPage([283.92,425.04]).drawText('CARRIER TRACK ORIGINAL',{x:16,y:320,size:10});const raw=Buffer.from(await doc.save());
+ const row={channel:'amazon',reference:'AMAZON-TEST',carrier:'gofo',bl:{label:'SHO00999999'},selection:[{sku:'PARTIAL-SKU',quantity:3}]};
+ const db={query:async sql=>({rows:sql.includes('FROM partial_deliveries')?[row]:[]})};
+ const out=await currentPartialSkuPdf(db,raw,'partial',0),text=(await texts(out)).join(' ');
+ assert.match(text,/CARRIER TRACK ORIGINAL/);assert.match(text,/SHO00999999/);assert.match(text,/PARTIAL-SKU/);assert.match(text,/3/);
+ assert.equal((await PDFDocument.load(out)).getPageCount(),1);
 });

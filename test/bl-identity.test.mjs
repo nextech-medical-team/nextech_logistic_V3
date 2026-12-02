@@ -103,7 +103,17 @@ test('detached cancelled references are archived and replaced only by the BC rel
 });
 test('BL column separates obsolete and draft references; historical text is escaped',async()=>{
  const app=await readFile(new URL('../public/app.js',import.meta.url),'utf8'),start=app.indexOf('function erplainBlIdentityHtml('),end=app.indexOf('function erplainDisplayLines(',start);
- const context={esc:s=>String(s??'').replaceAll('<','&lt;'),erpStatusText:s=>s};vm.createContext(context);vm.runInContext(app.slice(start,end),context);
+ const context={orderRenderData:{partial:{rows:[]}},esc:s=>String(s??'').replaceAll('<','&lt;'),erpStatusText:s=>s};vm.createContext(context);vm.runInContext(app.slice(start,end),context);
  const f=fixture();let html=context.erplainBlIdentityHtml(f.o);assert.match(html,/numéro non confirmé/);assert.doesNotMatch(html,/SHO00744466/);
  const s=applyBlIdentityObservation(f.o.erp_live,f.bc,null);s.bl.label='<old>';s.blIdentity.previousBl.label='<old>';html=context.erplainBlIdentityHtml({erp_live:s,erplain_tracking_bls:[]});assert.match(html,/Ancienne référence/);assert.match(html,/&lt;old>/);assert.doesNotMatch(html,/<old>/);
+});
+
+test('associated BL display keeps document quantities separate and includes every published BL once',async()=>{
+ const app=await readFile(new URL('../public/app.js',import.meta.url),'utf8');const source=app.slice(app.indexOf('function orderBlDocuments('),app.indexOf('function canRestartCancelledDelivery('));
+ const context={orderRenderData:{partial:{rows:[]}}};vm.createContext(context);vm.runInContext(source,context);
+ const a={id:'a',label:'SHO-A',status:'delivered',line_items:[{variant:{sku:'A'},quantity:2}]};const b={id:'b',label:'SHO-B',status:'pending',line_items:[{variant:{sku:'B'},quantity:3}]};
+ const order={id:'o',reference:'TEST',erp_live:{bl:a,documentSource:{shippingOrders:[a,b,b,{id:'draft',status:'unpublished'}]}}};
+ assert.equal(context.hasAssociatedBlRows(order),true);assert.equal(context.erplainDisplayLines(order)[0].sku,'A');assert.equal(context.erplainDisplayLines(order)[0].quantity,2);
+ const rows=context.visibleBlDeliveries([order],[]);assert.equal(rows.length,1);assert.equal(rows[0].bl.id,'b');assert.equal(rows[0].selection[0].quantity,3);assert.equal(rows[0].display_only,true);
+ const known={id:'persisted',order_id:'o',bl:{id:'b'},selection:[]};const refreshed=context.visibleBlDeliveries([order],[known]);assert.equal(refreshed.length,1);assert.equal(refreshed[0].id,'persisted');assert.equal(refreshed[0].selection[0].quantity,3);assert.equal(known.selection.length,0);
 });

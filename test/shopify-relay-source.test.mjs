@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {readShopifyRelay,assertFreshShopifyRelay,chooseNearestParcelShop,relayComparisonAddress,sameRelayAddress} from '../src/shopify-relay-source.mjs';
+import {validShopId,readShopifyRelay,assertFreshShopifyRelay,chooseNearestParcelShop,relayComparisonAddress,sameRelayAddress} from '../src/shopify-relay-source.mjs';
 const customer={firstName:'Test',lastName:'Client',address1:'10 rue Initiale',zip:'75001',city:'Paris',countryCodeV2:'FR'};
 function source(meta={selectedRelais:'GLS_FR-222',defaultRelais:'GLS_FR-111',originalShippingAddress:customer}){return {id:'123',name:'#TEST',updated_at:'2026-10-11T00:00:00Z',shipping_lines:[{title:'Relais GLS'}],shipping_address:{name:'Test Client',address1:'20 rue Relais',zip:'75002',city:'Paris',country_code:'FR'},glsRelayId:{value:meta.selectedRelais||meta.defaultRelais},glsRelayMetadata:{value:JSON.stringify(meta)}};}
 test('explicit customer selection wins over nearest/default and client stays separate',()=>{const r=readShopifyRelay(source());assert.equal(r.selectedId,'GLS_FR-222');assert.equal(r.clientAddress.street,'10 rue Initiale');assert.equal(r.destinationAddress.street,'20 rue Relais');});
@@ -16,3 +16,9 @@ test('a GLS preselection is not promoted into an explicit customer choice',()=>{
 test('frozen role survives repeated relay choices and never hides an actual client edit',()=>{const r=readShopifyRelay(source()),o={channel:'shopify',reference:'#TEST',address:r.destinationAddress,source_payload:{id:'123',shipping_address:source().shipping_address,shopifyRelay:{...r,frozenOrderAddress:r.destinationAddress,frozenClientAddress:r.clientAddress}}};for(const street of ['30 rue Relais B','40 rue Relais C']){const next=readShopifyRelay(source());next.destinationAddress.street=street;next.frozenOrderAddress=r.destinationAddress;next.frozenClientAddress=r.clientAddress;o.source_payload.shopifyRelay=next;assert.equal(sameRelayAddress(relayComparisonAddress(o),r.clientAddress),true);}o.source_payload.shopifyRelay.clientAddress.street='99 client changed';assert.equal(relayComparisonAddress(o).street,'10 rue Initiale');o.address={...o.address,street:'Local team edit'};assert.equal(relayComparisonAddress(o).street,'Local team edit');});
 
 test('without a selected relay, source shipping remains the client address and is compared against the frozen order before creation',()=>{const r=readShopifyRelay(source({selectedRelais:null,defaultRelais:'GLS_FR-111'}));assert.equal(r.selectedId,null);assert.equal(r.clientAddress.street,'20 rue Relais');assert.equal(r.destinationAddress,null);});
+
+test('external GLS partner shop IDs retain the same explicit country and identifier validation',()=>{
+ for(const id of ['GLS_FR-123','EXT_FR-123','EXT_BE-ABC12'])assert.equal(validShopId(id),true);
+ for(const id of ['EXT_FR-','EXT_fr-123','OTHER_FR-123','EXT_FR-../123','EXT_FR-123 extra'])assert.equal(validShopId(id),false);
+ const r=readShopifyRelay(source({selectedRelais:'EXT_FR-123',defaultRelais:'GLS_FR-111',originalShippingAddress:customer}));assert.equal(r.selectedId,'EXT_FR-123');
+});

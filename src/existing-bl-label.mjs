@@ -8,7 +8,7 @@ export function existingBlShipment(o,bc,blId){
  if(o?.source_payload?.erplainValidationHold&&o.source_payload.erplainValidation!=='approved')throw Error('Commande Erplain en attente de validation manuelle');
  if(!o||o.archived||o.tracking_status==='cancelled'||['temu','relay'].includes(o.channel))throw Error('Commande indisponible pour une étiquette de BL associé');
  if(String(o.erp_live?.bl?.id)===String(blId))throw Error('BL principal : utiliser son parcours d’étiquette existant');
- if(String(bc?.id)!==String(o.erp_live?.bc?.id)||bc.status!=='active')throw Error('BC actif non confirmé');
+ if(String(bc?.id)!==String(o.erp_live?.bc?.id)||!['active','completed'].includes(bc.status))throw Error('BC actif non confirmé');
  const matches=(bc.shipping_orders?.data||[]).filter(b=>String(b.id)===String(blId));
  if(matches.length!==1||!['pending','make_the_shipment','in_preparation','ready_to_ship'].includes(matches[0].status))throw Error('BL absent, annulé ou déjà expédié');
  const bl=matches[0];if(!bl.label)throw Error('Numéro du BL absent');

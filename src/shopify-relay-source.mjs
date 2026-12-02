@@ -1,6 +1,6 @@
 import {shopifyDeliveryMode} from './shopify-delivery.mjs';
 const has=(v,k)=>Object.prototype.hasOwnProperty.call(v||{},k);
-export function validShopId(value){return /^GLS_[A-Z]{2}-[A-Za-z0-9]+$/.test(String(value||''));}
+export function validShopId(value){return /^(?:GLS|EXT)_[A-Z]{2}-[A-Za-z0-9]+$/.test(String(value||''));}
 function optionalId(value){if(value===null||value===undefined||value==='')return null;if(!validShopId(value))throw Error('GLS · Identifiant relais Shopify invalide');return String(value);}
 export function normalizeRelayAddress(a={}){
  return {name:a.name||[a.first_name??a.firstName,a.last_name??a.lastName].filter(Boolean).join(' '),

@@ -231,3 +231,9 @@ test('existing BL label and fingerprint survive unrelated BC quantity and mappin
  assert.throws(()=>existingBlShipment(order,{...bc,id:'other'},'102'),/BC actif/);
  assert.throws(()=>existingBlShipment({...order,channel:'temu'},bc,'102'),/indisponible/);
 });
+
+test('a completed BC can label its remaining pending BL without accepting cancelled or shipped BLs',()=>{
+ const completed={...bc,status:'completed'};assert.equal(existingBlShipment(order,completed,'102').selection[0].quantity,1);
+ assert.throws(()=>existingBlShipment(order,{...completed,status:'cancelled'},'102'),/BC actif/);
+ for(const status of ['shipped','delivered','cancelled'])assert.throws(()=>existingBlShipment(order,{...completed,shipping_orders:{data:[first,{...second,status}]}},'102'),/BL absent/);
+});
