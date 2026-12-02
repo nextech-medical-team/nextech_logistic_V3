@@ -29,9 +29,13 @@ test('retrouve le BL partiel correspondant précisément au colis',async()=>{
   const byTracking=await lookupRelaisDelivery(db,api,{tracking:'YT2600321616006363',bl:'',reference:''});
   assert.equal(byTracking.delivery.line_items[0].sku,'ABC');
   assert.equal((await lookupRelaisDelivery(db,api,{tracking:'GOFOEXTRA1',bl:'',reference:''})).status,200);
+  await db.query('UPDATE partial_deliveries SET tracking=tracking||$1::jsonb WHERE id=$2',[JSON.stringify(['XR739658716TS']),'p1']);
+  assert.equal((await lookupRelaisDelivery(db,api,{tracking:'XR739658716',bl:'',reference:''})).status,200);
+  await db.query('UPDATE partial_deliveries SET tracking=tracking||$1::jsonb WHERE id=$2',[JSON.stringify(['XR739658716FR']),'p2']);
+  assert.equal((await lookupRelaisDelivery(db,api,{tracking:'XR739658716',bl:'',reference:''})).status,409);
   assert.equal((await lookupRelaisDelivery(db,api,{tracking:'',bl:'',reference:'404-1798613-2678742'})).status,409);
   assert.equal((await lookupRelaisDelivery(db,api,{tracking:'YT0000000000000000',bl:'',reference:''})).status,404);
-  assert.deepEqual(calls,['24','24']);
+  assert.deepEqual(calls,['24','24','24']);
   await db.exec(`
    INSERT INTO orders VALUES('o2','PO-TEST','temu','{"bl":{"id":"24","label":"SHO00748928"}}',false,false,false);
    INSERT INTO temu_label_jobs VALUES('PO-TEST','complete','["PK-123"]',
@@ -40,7 +44,7 @@ test('retrouve le BL partiel correspondant précisément au colis',async()=>{
   assert.equal((await lookupRelaisDelivery(db,api,{tracking:'YT1234567890',bl:'',reference:''})).status,200);
   assert.equal((await lookupRelaisDelivery(db,api,{tracking:'YT9999999999',bl:'',reference:''})).status,404);
   assert.equal((await lookupRelaisDelivery(db,api,{tracking:'YT1234567890',bl:'SHO00748929',reference:''})).status,404);
-  assert.deepEqual(calls,['24','24','24']);
+  assert.deepEqual(calls,['24','24','24','24']);
   await db.exec(`
    UPDATE orders SET simulation=true,erp_status='live_created' WHERE id='o2';
    INSERT INTO carrier_jobs VALUES('o2','production','ready','["YT2600321616006537"]');

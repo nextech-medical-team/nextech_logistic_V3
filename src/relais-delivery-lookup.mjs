@@ -16,6 +16,12 @@ function identifiers(params){
 
 export async function lookupRelaisDelivery(db,api,{bl,reference,tracking}){
  const trackingAliases=tracking?[tracking]:[];
+ // The Chronopost routing barcode omits the two-letter suffix.
+ // Compare all possible suffixes against stored tracks and retain ambiguity checks.
+ if(/^XR\d{9}$/.test(tracking)){
+  const letters='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  for(const first of letters)for(const second of letters)trackingAliases.push(tracking+first+second);
+ }
  if(/^00[A-Z0-9]{6}$/.test(tracking))trackingAliases.push('GL'+tracking);
  if(/^GL00[A-Z0-9]{6}$/.test(tracking))trackingAliases.push(tracking.slice(2));
  const {rows}=await db.query(`

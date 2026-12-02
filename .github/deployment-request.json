@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "49ca5063bff84b9fcfe01d9345d141ad30777ee5",
-  "reason": "Retrouver les suivis TEMU confirmés même lorsque le PDF est indisponible, en vérifiant la commande et le colis exacts."
+  "baseCommit": "6ed24f525fab14f21c3a85caa7b75fb4ea11e9a4",
+  "reason": "Retrouver le suivi complet de Chronopost depuis le code-barres de routage."
 }
