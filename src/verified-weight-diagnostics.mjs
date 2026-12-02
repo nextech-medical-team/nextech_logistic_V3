@@ -18,11 +18,22 @@ export function withoutVerifiedWeight(message,sku){
  }).filter(x=>x!==null).join(' ; ')||null;
 }
 export async function reconcileVerifiedWeights(db,onlySku=null,onlyOrder=null,providerProof=null){
- const bindings=(await db.query('SELECT * FROM erplain_product_bindings'+(onlySku?' WHERE sku=$1':` b WHERE b.verified_at>now()-interval '24 hours' AND (
-  EXISTS(SELECT 1 FROM resolution_jobs j WHERE j.status='review' AND j.error LIKE '%'||b.sku||'%' AND (j.error LIKE '%Poids non renseigné%' OR j.error LIKE '%Poids manquant%' OR j.error LIKE '%Unité de poids%'))
-  OR EXISTS(SELECT 1 FROM orders o JOIN lines l ON l.order_id=o.id WHERE coalesce(l.target_sku,(SELECT m.target_sku FROM mappings m WHERE m.channel=o.channel AND m.source_sku=l.source_sku),l.source_sku)=b.sku AND (o.issue LIKE '%Poids%' OR o.issue LIKE '%Unité de poids%' OR (o.erp_live->'lastAudit'->'issues')::text LIKE '%Poids%'))
-  OR EXISTS(SELECT 1 FROM erp_live_jobs e JOIN orders o ON o.id=e.order_id JOIN lines l ON l.order_id=e.order_id WHERE coalesce(l.target_sku,(SELECT m.target_sku FROM mappings m WHERE m.channel=o.channel AND m.source_sku=l.source_sku),l.source_sku)=b.sku AND (e.error LIKE '%Poids%' OR e.error LIKE '%Unité de poids%'))
- )`),onlySku?[onlySku]:[])).rows;
+ const bindings=(await db.query(onlySku?'SELECT * FROM erplain_product_bindings WHERE sku=$1':`
+ WITH weight_reviews AS MATERIALIZED (
+  SELECT error FROM resolution_jobs WHERE status='review'
+   AND (error LIKE '%Poids non renseigné%' OR error LIKE '%Poids manquant%' OR error LIKE '%Unité de poids%')
+ ), weight_orders AS MATERIALIZED (
+  SELECT o.id,o.channel FROM orders o WHERE
+   o.issue LIKE '%Poids%' OR o.issue LIKE '%Unité de poids%' OR (o.erp_live->'lastAudit'->'issues')::text LIKE '%Poids%'
+   OR EXISTS(SELECT 1 FROM erp_live_jobs e WHERE e.order_id=o.id AND (e.error LIKE '%Poids%' OR e.error LIKE '%Unité de poids%'))
+ ), weight_skus AS MATERIALIZED (
+  SELECT DISTINCT coalesce(l.target_sku,m.target_sku,l.source_sku) AS sku
+  FROM weight_orders o JOIN lines l ON l.order_id=o.id
+  LEFT JOIN mappings m ON m.channel=o.channel AND m.source_sku=l.source_sku
+ )
+ SELECT b.* FROM erplain_product_bindings b WHERE b.verified_at>now()-interval '24 hours'
+ AND (b.sku IN (SELECT sku FROM weight_skus)
+  OR EXISTS(SELECT 1 FROM weight_reviews j WHERE j.error LIKE '%'||b.sku||'%'))`,onlySku?[onlySku]:[])).rows;
  // A fresh provider read can reconcile diagnostics without creating a permanent
  // SKU binding (which would also change later stock/BC variant selection).
  if(providerProof?.sku===onlySku&&!bindings.some(b=>b.sku===onlySku)&&verifiedWeightBinding(providerProof))bindings.push(providerProof);

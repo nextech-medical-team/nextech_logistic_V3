@@ -48,7 +48,7 @@ export function temuAutomaticPurchaseWorker(db,local,margins,{enabled=()=>true}=
   if(!idle.length)throw Error('Étiquette ou transport existant à rapprocher avant achat');
   if(!plan)return o;
   const lines=(await db.query("SELECT coalesce(jsonb_agg(to_jsonb(l) ORDER BY source_line,id),'[]'::jsonb) lines FROM lines l WHERE order_id=$1",[o.id])).rows[0]?.lines||[];
-  const decision=automaticTemuMarginDecision(await margins.get({fresh:true}),reference,plan);
+  const decision=automaticTemuMarginDecision(await margins.get({fresh:true,reference}),reference,plan);
   if(!decision.allowed)throw Error(decision.message+' : '+decision.reason);
   return {...decision,orderProof:{id:o.id,sourcePayload:o.source_payload,address:o.address,suspension:o.suspension,weight:o.weight_kg,lines}};
  }

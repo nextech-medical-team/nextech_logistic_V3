@@ -19,9 +19,9 @@ export async function resolveImportedLabelOrder(o,api=erplainAccount(process.env
  const bcId=o.erp_live?.bc?.id,blId=o.label_bl_id||o.erp_live?.bl?.id;
  if(!bcId||!blId)throw Error('Erplain LIVE · BC et BL requis avant création de l’étiquette');
  await api.verify();
- const r=await api.request(`query V3ImportedLabelFields($bc:ID!,$bl:ID!){Order(id:$bc){id customer{id label} account_representative{id label} external_reference shipping_address{label address_1 address_2 postal_code city country phone}} ShippingOrder(id:$bl){id label status ${o.associated_bl_label?'shipping_address{label address_1 address_2 postal_code city country phone}':''} orders(first:100){data{id} paginatorInfo{hasMorePages}}}}`,{bc:String(bcId),bl:String(blId)});
- const bc=r.Order,bl=r.ShippingOrder,a=(o.associated_bl_label?bl?.shipping_address||bc?.shipping_address:bc?.shipping_address)||{};
- const labelAddress=o.associated_bl_label?{...a,phone:a.phone||o.address?.phone}:a;
+ const r=await api.request(`query V3ImportedLabelFields($bc:ID!,$bl:ID!){Order(id:$bc){id customer{id label} account_representative{id label} external_reference shipping_address{label address_1 address_2 postal_code city country phone}} ShippingOrder(id:$bl){id label status shipping_address{label address_1 address_2 postal_code city country phone} orders(first:100){data{id} paginatorInfo{hasMorePages}}}}`,{bc:String(bcId),bl:String(blId)});
+ const bc=r.Order,bl=r.ShippingOrder,a=bl?.shipping_address||bc?.shipping_address||{};
+ const labelAddress={...a,phone:a.phone||o.address?.phone};
  if(String(bc?.id)!==String(bcId)||String(bl?.id)!==String(blId)||bl.orders?.paginatorInfo?.hasMorePages!==false||!Array.isArray(bl.orders?.data)||!bl.orders.data.some(x=>String(x.id)===String(bcId)))throw Error('Erplain LIVE · Association BC/BL non confirmée');
  if(!['pending','make_the_shipment','in_preparation','ready_to_ship'].includes(bl.status))throw Error('Erplain LIVE · Le BL n’est plus en attente de préparation : aucune étiquette créée');
  const missing=importedLabelMissingFields({...bc,shipping_address:labelAddress},bl);

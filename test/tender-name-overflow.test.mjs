@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {tenderGlsAddress} from '../src/tender-label-fields.mjs';
+import {tenderGlsAddress,resolveTenderLabelOrder} from '../src/tender-label-fields.mjs';
 import {canRetryFailedCarrier,hasUncertainCarrierHistory} from '../src/carrier-attempt-proof.mjs';
 const order=()=>({channel:'tender',reference:'SYNTHETIC',parcel_count:24,parcel_index:24,erplain_label_customer:{label:'CENTRE HOSPITALIER DE READAPTATION REGIONALE'},address:{name:'PHARMACIE CENTRE READAPTATION EXEMPLE',street:'1 RUE EXEMPLE',postal:'75001',country:'FR',phone:'0123456789'},source_payload:{}});
 test('four separately wrapped rows fit three GLS rows without losing client, destination or parcel number',()=>{
@@ -32,4 +32,22 @@ test('an exact first legacy name refusal may be resumed manually, preserving the
 test('a provider call, result, reference, tracking, document or repeated unknown attempt never becomes retryable',async()=>{
  const db={query:async()=>({rows:[]})};for(const change of [j=>j.creation_started_at='2026-10-14T00:00:00Z',j=>j.result={ok:true},j=>j.reference='carrier-id',j=>j.tracking=['track'],j=>j.attempts=2,j=>j.error='GLS HTTP 400',j=>j.failure_phase='creation']){const j=job();change(j);assert.equal(await canRetryFailedCarrier(db,j,{manualRequest:true}),false);}
  assert.equal(await hasUncertainCarrierHistory({query:async()=>({rows:[{job:job(),documents:true}]})},'o',{manualRequest:true}),true);
+});
+
+test('a corrected live BL replaces stale imported streets and keeps the published destination',async()=>{
+ const o=order();o.erp_live={bc:{id:'bc'},bl:{id:'bl'}};o.source_payload.adressedelivraisonadresse1='ANCIENNE ADRESSE';
+ const live={label:'DESTINATION CORRIGEE',address_1:'22 côte Saint-Sébastien',address_2:'Hôpital Saint-Jacques',postal_code:'44093',city:'Nantes',country:'FR',phone:null};
+ const updated=await resolveTenderLabelOrder(o,{request:async q=>{assert.match(q,/ShippingOrder.*shipping_address/);return {Order:{id:'bc',customer:{id:'client',label:'PHARMACIE'},external_reference:'TEST'},ShippingOrder:{id:'bl',label:'SHO-TEST',shipping_address:live,orders:{data:[{id:'bc'}]}}};}});
+ assert.equal(updated.address.street1,live.address_1);assert.equal(updated.address.street2,live.address_2);assert.equal(updated.address.phone,o.address.phone);
+ assert.equal(tenderGlsAddress(updated).Street,live.address_1);assert.equal(o.address.street,'1 RUE EXEMPLE');
+});
+test('explicit hospital/street separator fits GLS without dropping address text',()=>{
+ const o=order();o.parcel_count=1;o.erplain_label_customer.label='Pharmacie DM - Plateforme logistique';o.address.name=o.erplain_label_customer.label;o.address.street='Hôpital Saint-Jacques - 22 côte Saint-Sébastien';
+ const a=tenderGlsAddress(o);assert.equal(a.Street,'22 côte Saint-Sébastien');assert.match([a.Name1,a.Name2,a.Name3].join(' '),/Hôpital Saint-Jacques/);assert([a.Name1,a.Name2,a.Name3].every(x=>x.length<=40));
+});
+
+test('an incomplete corrected BL never resurrects the former imported street',async()=>{
+ const o=order();o.erp_live={bc:{id:'bc'},bl:{id:'bl'}};o.source_payload.adressedelivraisonadresse1='ANCIENNE ADRESSE';
+ const updated=await resolveTenderLabelOrder(o,{request:async()=>({Order:{id:'bc',customer:{label:'PHARMACIE'}},ShippingOrder:{id:'bl',label:'SHO-TEST',shipping_address:{label:'DEST',address_1:'',postal_code:'44093',country:'FR'},orders:{data:[{id:'bc'}]}}})});
+ assert.throws(()=>tenderGlsAddress(updated),/Adresse 1.*obligatoire/);
 });

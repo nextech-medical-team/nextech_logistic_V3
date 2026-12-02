@@ -125,3 +125,15 @@ test('equivalent Excel receipts reject edited source rows and use the published 
  assert.equal(totals.revenue,17.56/4);assert.equal(totals.credit,1.95/4);
  f.line.quantity=3;assert.throws(()=>excelEquivalentReceipts(f.order,[f.line],{c:'PLN',fx:4}),/modifiés/);
 });
+
+test('fresh reference calculation excludes unrelated orders and never returns another margin for an unknown reference',async()=>{
+ const f=fixture();f.line.source_payload.excel["Taxe d'expédition"]='0.40 EUR';const other={...f.order,id:'other',reference:'OTHER'};f.options.loadData=async()=>({orders:[f.order,other],lines:[f.line]});
+ const calls=[];const base=f.db.query;f.db.query=async(sql,args)=>{calls.push({sql,args});return base(sql,args);};
+ const service=await createMarginsService(f.db,f.options);
+ assert.equal((await service.get()).rows.length,2);
+ const one=await service.get({fresh:true,reference:f.order.reference});assert.equal(one.rows.length,1);assert.equal(one.rows[0].reference,f.order.reference);
+ f.job.plan.amount=12;assert.equal((await service.get({fresh:true,reference:f.order.reference})).rows[0].status,'negative');
+ assert.equal((await service.get({fresh:true,reference:'MISSING'})).rows.length,0);
+ assert(calls.some(c=>c.sql.includes('WHERE reference=$1')&&c.args[0]===f.order.reference));
+ assert.equal((await service.get()).rows.length,2);
+});

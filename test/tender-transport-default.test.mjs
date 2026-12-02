@@ -46,6 +46,8 @@ test('associated BL falls back to the order address only when BL address is abse
  const document=bc(),delivery=structuredClone(bl),input={...order(),associated_bl_label:true,address:{phone:'0144556677'}};
  const result=await resolveImportedLabelOrder(input,{verify:async()=>{},request:async()=>({Order:document,ShippingOrder:delivery})});
  assert.equal(result.address.street1,'1 RUE TEST');assert.equal(result.address.phone,'0144556677');
- input.associated_bl_label=false;const ordinary=await resolveImportedLabelOrder(input,{verify:async()=>{},request:async()=>({Order:document,ShippingOrder:{...delivery,shipping_address:{label:'OTHER',city:'Lyon'}}})});
- assert.equal(ordinary.address.city,'Paris');assert.equal(ordinary.address.phone,'');
+ input.associated_bl_label=false;
+ await assert.rejects(()=>resolveImportedLabelOrder(input,{verify:async()=>{},request:async()=>({Order:document,ShippingOrder:{...delivery,shipping_address:{label:'OTHER',city:'Lyon'}}})}),/Informations obligatoires manquantes/);
+ const ordinary=await resolveImportedLabelOrder(input,{verify:async()=>{},request:async()=>({Order:document,ShippingOrder:{...delivery,shipping_address:{...document.shipping_address,city:'Lyon',address_1:'2 RUE BL'}}})});
+ assert.equal(ordinary.address.city,'Lyon');assert.equal(ordinary.address.street1,'2 RUE BL');assert.equal(ordinary.address.phone,'0144556677');
 });

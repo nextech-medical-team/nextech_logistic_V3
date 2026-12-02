@@ -20,13 +20,13 @@ test('snapshot distinguishes correction success from completed business',()=>{
  assert.equal(x.state,'needs_review');assert.equal(x.businessCompleted,false);assert.ok(x.blockers.includes('Stock insuffisant'));assert.ok(x.blockers.includes('Remplacement à confirmer'));assert.equal(o.label_status,'blocked');assert.equal(correctionStatusSnapshot({}).state,'observed');
 });
 test('coordinator refreshes before snapshot and propagates verification failure',async()=>{
- const calls=[];const db={query:async(sql)=>{calls.push(sql);if(sql.startsWith('SELECT * FROM erplain_product_bindings'))return {rows:[]};if(sql==='SELECT * FROM orders WHERE id=$1')return {rows:[{id:'o',issue:'Adresse incorrecte'}]};return {rows:[]};}};
- const x=await refreshCorrectionStatuses(db,'o');assert.equal(x.state,'needs_review');assert.match(calls[0],/^SELECT \* FROM erplain_product_bindings/);await assert.rejects(refreshCorrectionStatuses({query:async()=>{throw Error('DB failed');}},'o'),/DB failed/);
+ const calls=[];const db={query:async(sql)=>{calls.push(sql);if((/FROM erplain_product_bindings/.test(sql)))return {rows:[]};if(sql==='SELECT * FROM orders WHERE id=$1')return {rows:[{id:'o',issue:'Adresse incorrecte'}]};return {rows:[]};}};
+ const x=await refreshCorrectionStatuses(db,'o');assert.equal(x.state,'needs_review');assert.match(calls[0],/WITH weight_reviews AS MATERIALIZED/);await assert.rejects(refreshCorrectionStatuses({query:async()=>{throw Error('DB failed');}},'o'),/DB failed/);
 });
 test('replacement review updates are idempotent and preserve business states',async()=>{
  const b=binding(),job={id:'j',action:'equivalent-preview',payload:{replacementSku:'other'},created_at:new Date(Date.now()-5000).toISOString(),updated_at:new Date(Date.now()-5000).toISOString(),error:'Produit restant [BT-007-P20G] : Poids non renseigné dans Erplain'};const writes=[];
  const db={query:async(sql,args)=>{
-  if(sql.startsWith('SELECT * FROM erplain_product_bindings'))return {rows:[b]};if(sql.startsWith('SELECT DISTINCT o.id'))return {rows:[{id:'o'}]};if(sql.startsWith('SELECT id,issue'))return {rows:[{id:'o',issue:null,erp_live:{}}]};if(sql.startsWith('SELECT target_sku'))return {rows:[{target_sku:b.sku,source_payload:{erplainSourceVariantId:'12'}}]};if(sql.startsWith('SELECT id,action'))return {rows:[job]};
+  if((/FROM erplain_product_bindings/.test(sql)))return {rows:[b]};if(sql.startsWith('SELECT DISTINCT o.id'))return {rows:[{id:'o'}]};if(sql.startsWith('SELECT id,issue'))return {rows:[{id:'o',issue:null,erp_live:{}}]};if(sql.startsWith('SELECT target_sku'))return {rows:[{target_sku:b.sku,source_payload:{erplainSourceVariantId:'12'}}]};if(sql.startsWith('SELECT id,action'))return {rows:[job]};
   if(sql.startsWith('UPDATE resolution_jobs')){writes.push(sql);job.error=args[1];job.updated_at=new Date().toISOString();}return {rows:[]};},transaction:async fn=>fn(db)};
  await reconcileVerifiedWeights(db,null,'o');assert.equal(writes.length,1);assert.match(job.error,/Poids vérifié/);assert.ok(!writes[0].includes('SET status='));await reconcileVerifiedWeights(db,null,'o');assert.equal(writes.length,1);
 });

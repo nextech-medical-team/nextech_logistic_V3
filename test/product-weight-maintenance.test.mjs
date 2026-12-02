@@ -67,3 +67,13 @@ test('30 x 100g across lines stays exactly 3kg and GOFO; genuine excess stays GL
 test('additional parcel no longer rounds 310g to 311g',async()=>{assert.equal(await additionalLabelWeight({query:async()=>({rows:[{source_sku:'A',quantity:2,weight_kg:.005},{source_sku:'B',quantity:3,weight_kg:.1}]})},{id:'x',channel:'amazon'}),.31);});
 test('partial or equivalent raw sums use the same stable threshold rounding',()=>{assert.equal(configuredRoute('amazon',.1+29*.1).carrier,'gofo');assert.equal(configuredRoute('amazon',3.00001).carrier,'gls');});
 test('fresh supplier proof clears qualified and generic weight errors without creating a permanent SKU binding',async()=>{const f=await fixture();try{await f.order();await f.db.query("UPDATE orders SET issue='A : Poids non renseigné dans Erplain'");await f.db.query("INSERT INTO resolution_jobs(id,order_id,status,action,error,payload) VALUES('j','temu','review','weight','A : Poids non renseigné dans Erplain','{}')");const proof={sku:'A',live_variant_id:'42',product:variant('A',.1),verified_at:new Date().toISOString()};await cacheProviderWeight(f.db,proof.product);await reconcileVerifiedWeights(f.db,'A','temu',proof);assert.equal((await f.db.query('SELECT issue FROM orders')).rows[0].issue,null);assert.equal((await f.db.query('SELECT error FROM resolution_jobs')).rows[0].error,null);assert.equal((await f.db.query('SELECT * FROM erplain_product_bindings')).rows.length,0);await f.db.query("UPDATE orders SET issue='Poids produit Erplain manquant'");await reconcileVerifiedWeights(f.db,'A','temu',proof);assert.equal((await f.db.query('SELECT issue FROM orders')).rows[0].issue,null);assert.equal((await f.db.query('SELECT status FROM resolution_jobs')).rows[0].status,'review');}finally{await f.close();}});
+
+test('global reconciliation selects mapped weight findings and preserves unrelated diagnostics',async()=>{
+ const f=await fixture();try{
+  await f.order('temu','SOURCE');await f.db.query('UPDATE lines SET target_sku=NULL');await f.db.query("INSERT INTO mappings(channel,source_sku,target_sku) VALUES('temu','SOURCE','A')");
+  await f.db.query("INSERT INTO erplain_product_bindings(sku,live_variant_id,product) VALUES('A','42',$1)",[JSON.stringify(variant('A',5))]);
+  await f.db.query("UPDATE orders SET issue='A : Poids manquant ; Adresse absente'");
+  await reconcileVerifiedWeights(f.db);
+  assert.equal((await f.db.query('SELECT issue FROM orders')).rows[0].issue,'Adresse absente');
+ }finally{await f.close();}
+});

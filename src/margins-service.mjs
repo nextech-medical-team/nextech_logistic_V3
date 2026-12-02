@@ -19,9 +19,9 @@ export async function createMarginsService(db,{confirmedAmazonIds=[],confirmedAm
   if(e.code!=='ENOENT')throw e;
   const reason='Calcul des marges indisponible : référentiel privé manquant';
   console.warn(reason);
-  return {async get(){
+  return {async get({reference=null}={}){
    const supplied=loadData?await loadData():null;
-    const orders=supplied?.orders||(await db.query('SELECT id,reference,channel FROM orders WHERE archived=false ORDER BY received_at DESC')).rows;
+    const orders=supplied?.orders?.filter(o=>reference==null||o.reference===reference)||(await db.query('SELECT id,reference,channel FROM orders WHERE archived=false'+(reference==null?'':' AND reference=$1')+' ORDER BY received_at DESC',reference==null?[]:[reference])).rows;
    return {available:false,reason,source:{url:null,version:'indisponible',capturedAt:null},calculatedAt:new Date().toISOString(),rows:orders.map(o=>({...o,status:'incomplete',profit:null,markup:null,margin:null,issues:[reason],lines:[]}))};
   }};
  }
@@ -34,12 +34,12 @@ export async function createMarginsService(db,{confirmedAmazonIds=[],confirmedAm
  vm.runInContext(sources['order-margins.js'].slice(0,at)+'window.marginEngine={analyze,adapters};})();',context,{timeout:5000});
  const adapters={amazon:context.marginEngine.adapters('amazon'),temu:context.marginEngine.adapters('temu')};
  let cache=null,last=0,inflight=null;
- async function calculate(){
+ async function calculate(reference=null){
  const supplied=loadData?await loadData():null;
- const orders=supplied?.orders||(await db.query('SELECT id,reference,channel,carrier,address,source_payload,source_date,erp_live FROM orders WHERE archived=false ORDER BY received_at DESC')).rows;
- const lines=supplied?.lines||(await db.query('SELECT l.id,l.order_id,l.source_line,l.source_sku,l.quantity,l.target_sku,l.target_quantity,l.source_payload FROM lines l JOIN orders o ON o.id=l.order_id WHERE o.archived=false')).rows;
+ const orders=supplied?.orders?.filter(o=>reference==null||o.reference===reference)||(await db.query('SELECT id,reference,channel,carrier,address,source_payload,source_date,erp_live FROM orders WHERE archived=false'+(reference==null?'':' AND reference=$1')+' ORDER BY received_at DESC',reference==null?[]:[reference])).rows;
+ const lines=supplied?.lines||(await db.query('SELECT l.id,l.order_id,l.source_line,l.source_sku,l.quantity,l.target_sku,l.target_quantity,l.source_payload FROM lines l JOIN orders o ON o.id=l.order_id WHERE o.archived=false'+(reference==null?'':' AND o.reference=$1'),reference==null?[]:[reference])).rows;
  const grouped=new Map();for(const l of lines){if(!grouped.has(l.order_id))grouped.set(l.order_id,[]);grouped.get(l.order_id).push(l);}
- const labelJobs=new Map((await db.query('SELECT reference,plan,result FROM temu_label_jobs')).rows.map(j=>[j.reference,j]));
+ const labelJobs=new Map((await db.query('SELECT reference,plan,result FROM temu_label_jobs'+(reference==null?'':' WHERE reference=$1'),reference==null?[]:[reference])).rows.map(j=>[j.reference,j]));
  const output=[];
  for(const o of orders){
   const sourceLines=grouped.get(o.id)||[];if(!['amazon','temu'].includes(o.channel)){output.push({id:o.id,reference:o.reference,channel:o.channel,status:'incomplete',issues:['Canal non couvert par le calculateur Amazon/TEMU'],lines:[]});continue;}
@@ -121,5 +121,5 @@ export async function createMarginsService(db,{confirmedAmazonIds=[],confirmedAm
  }
  return {source:{url:snapshot.url,version:snapshot.version,capturedAt:snapshot.capturedAt},calculatedAt:new Date().toISOString(),rows:output};
  }
- return {async get({fresh=false}={}){if(fresh)return calculate();if(cache&&Date.now()-last<30000)return cache;if(!inflight)inflight=calculate().then(r=>{cache=r;last=Date.now();return r;}).finally(()=>inflight=null);return inflight;}};
+ return {async get({fresh=false,reference=null}={}){if(reference!=null)return calculate(reference);if(fresh)return calculate();if(cache&&Date.now()-last<30000)return cache;if(!inflight)inflight=calculate().then(r=>{cache=r;last=Date.now();return r;}).finally(()=>inflight=null);return inflight;}};
 }
