@@ -12,11 +12,11 @@ function selectedTrackingOrders(ids){
 }
 
 export function trackingSyncService(db,directory,{env=process.env,shouldStop=()=>false,clients=()=>trackingSyncClients(directory)}={}){
- let running=false;
+ let running=false,nextAutomaticCheck=0;
  const store=trackingSyncStore(db);
  async function capabilities(){
   const controls=(await db.query("SELECT value FROM settings WHERE key='background_tasks'")).rows[0]?.value||{};
-  const canApply=env.ERPLAIN_LIVE_WRITES==='1'&&env.MIGRATION_PREPARATION!=='1'&&controls.lifecycle===false;
+  const canApply=env.ERPLAIN_LIVE_WRITES==='1'&&env.MIGRATION_PREPARATION!=='1'&&(controls.lifecycle===false||controls['automatic-tracking-status']===true);
   const workerAvailable=controls['tracking-sync']!==false&&(await db.query(`SELECT 1 FROM worker_health WHERE role IN ('all','worker') AND heartbeat>now()-interval '30 seconds' AND coalesce((state->>'stopping')::boolean,false)=false AND EXISTS(SELECT 1 FROM jsonb_array_elements(coalesce(state->'tasks','[]'::jsonb)) task WHERE task->>'name'='tracking-sync' AND coalesce(task->>'enabled','true')<>'false') LIMIT 1`)).rows.length>0;
   return {canApply,workerAvailable,reason:canApply?'Les statuts des BL seront synchronisés dans Erplain.':'Les suivis seront actualisés dans V3. La mise à jour Erplain n’est pas activée.'};
  }
@@ -31,15 +31,37 @@ export function trackingSyncService(db,directory,{env=process.env,shouldStop=()=
   if(inserted.rows.length)return {run:inserted.rows[0],existing:false};
   return {run:(await db.query("SELECT * FROM tracking_sync_runs WHERE status IN ('queued','running') ORDER BY created_at LIMIT 1")).rows[0],existing:true};
  }
+ async function enqueueAutomatic(){
+  if(Date.now()<nextAutomaticCheck)return;
+  nextAutomaticCheck=Date.now()+60000;
+  const controls=(await db.query("SELECT value FROM settings WHERE key='background_tasks'")).rows[0]?.value||{};
+  if(controls['automatic-tracking-status']!==true||controls['tracking-sync']===false||!(await capabilities()).canApply)return;
+  // Select a bounded, oldest-first batch. Failed/unknown reads wait an hour too.
+  const ids=(await db.query(`SELECT o.id FROM orders o
+   WHERE NOT o.archived AND coalesce(o.suspension->>'active','false')<>'true'
+   AND NOT (o.suspension ? 'erplainCancellation')
+   AND o.erp_live->'bc'->>'id' ~ '^[0-9]+$'
+   AND ((NOT o.partial_mode AND o.erp_live->'bl'->>'id' ~ '^[0-9]+$'
+     AND coalesce(o.erp_live->'bl'->>'status','') NOT IN ('delivered','cancelled','unpublished'))
+    OR (o.partial_mode AND EXISTS(SELECT 1 FROM partial_deliveries p WHERE p.order_id=o.id AND p.environment='production' AND p.status='ready' AND p.bl->>'id' ~ '^[0-9]+$' AND coalesce(p.bl->>'status','') NOT IN ('delivered','cancelled','unpublished'))))
+   AND NOT EXISTS(SELECT 1 FROM tracking_sync_observations h WHERE h.order_id=o.id AND h.created_at>now()-interval '1 hour')
+   AND (EXISTS(SELECT 1 FROM carrier_jobs c WHERE c.order_id=o.id AND c.environment='production' AND c.status='ready')
+    OR EXISTS(SELECT 1 FROM partial_deliveries p WHERE p.order_id=o.id AND p.environment='production' AND p.status='ready')
+    OR EXISTS(SELECT 1 FROM temu_label_jobs t WHERE t.reference=o.reference AND t.status='complete'))
+   ORDER BY (SELECT max(h.created_at) FROM tracking_sync_observations h WHERE h.order_id=o.id) NULLS FIRST,o.id LIMIT 5`)).rows.map(r=>r.id);
+  if(ids.length)await db.query(`INSERT INTO tracking_sync_runs(id,requested_by,mode,order_ids) VALUES($1,'system:automatic-tracking','apply',$2) ON CONFLICT DO NOTHING`,[randomUUID(),JSON.stringify(ids)]);
+ }
  async function run(){
   if(running||shouldStop())return;running=true;
   let job;
   try{
+   await enqueueAutomatic();
    job=(await db.query(`UPDATE tracking_sync_runs SET status='running',started_at=now() WHERE status='queued' AND id=(SELECT id FROM tracking_sync_runs WHERE status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`)).rows[0];
    if(!job)return;
    if(job.mode==='apply'&&!(await capabilities()).canApply)throw Error('Configuration Erplain modifiée : synchronisation interrompue');
    const wanted=new Set(selectedTrackingOrders(job.order_ids));
-   const targets=(await loadTrackingTargets(db)).filter(t=>wanted.has(t.orderId));
+   const targets=[];
+   for(const id of wanted)targets.push(...await loadTrackingTargets(db,id));
    await db.query('UPDATE tracking_sync_runs SET total=$2 WHERE id=$1',[job.id,targets.length]);
    const report=await synchronizeTracking({targets,...clients(),store,apply:job.mode==='apply',shouldStop,onRow:async(row,target)=>{
     if(row.events?.length&&!target.issue){

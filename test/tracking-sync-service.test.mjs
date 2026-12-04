@@ -102,3 +102,26 @@ test('routes : consultation autorisée, lancement réservé aux rôles opératio
  await assert.rejects(trackingSyncRoutes({...base,req:{method:'POST'}}),{status:403});assert.equal(queued,0);
  await trackingSyncRoutes({...base,user:{role:'operator'},req:{method:'POST'}});assert.equal(response.s,202);assert.equal(queued,1);
 });
+
+test('automatic tracking is opt-in, advances verified BL with lifecycle enabled and respects hourly backoff',async()=>{
+ const db=await createTrackingTestDb();
+ try{
+  await initializeTrackingSync(db);
+  await db.query("UPDATE settings SET value=$1 WHERE key='background_tasks'",[JSON.stringify({lifecycle:true})]);
+  let status='ready_to_ship',writes=0,reads=0;
+  const options={env:{ERPLAIN_LIVE_WRITES:'1'},clients:()=>({
+   carrier:{read:async(c,e,tracking)=>{reads++;return [{carrier:c,tracking,code:'INTRANSIT',at:'2026-01-01T10:00:00Z'}];}},
+   temuFor:async()=>{throw Error('TEMU unavailable');},
+   gateway:{verifyLive:async()=>{},readBL:async id=>({id,status,orders:{data:[{id:'10',status:'confirmed'}]}}),setBLStatus:async(id,next)=>{writes++;status=next;}}
+  })};
+  await trackingSyncService(db,'/unused',options).run();assert.equal(reads,0);
+  await db.query("UPDATE settings SET value=$1 WHERE key='background_tasks'",[JSON.stringify({lifecycle:true,'automatic-tracking-status':true})]);
+  await db.query("UPDATE orders SET suspension='{}' WHERE id='o1'");
+  await trackingSyncService(db,'/unused',options).run();
+  assert.equal(writes,1);assert.equal(status,'shipped');
+  assert.equal((await db.query("SELECT erp_live->'bl'->>'status' AS status FROM orders WHERE id='o1'")).rows[0].status,'shipped');
+  const before=reads;
+  await trackingSyncService(db,'/unused',options).run();assert.equal(reads,before);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM tracking_sync_runs')).rows[0].n,1);
+ }finally{await db.close();}
+});
