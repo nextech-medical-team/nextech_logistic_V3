@@ -1,3 +1,4 @@
+import {hospitalRecipientPdf} from './hospital-label-pdf.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {addTemuBlNumbers,temuBlReferences} from './temu-label-bl.mjs';
 import {readableGofoPdf} from './gofo-pdf.mjs';
@@ -7,9 +8,9 @@ export async function pdfToken(bytes){const doc=await PDFDocument.load(bytes,{up
 export async function currentPartialSkuPdf(db,bytes,id,index){
  const saved=await savedSkuCopy(db,bytes,'partial:'+id+':'+index);
  const current=saved||Buffer.from(bytes);
- const d=(await db.query('SELECT o.channel,o.reference,o.source_date,o.received_at,o.source_payload,p.carrier,p.bl,p.selection FROM partial_deliveries p JOIN orders o ON o.id=p.order_id WHERE p.id=$1',[id])).rows[0];
+ const d=(await db.query('SELECT o.channel,o.reference,o.recipient,o.address,o.erp_live,o.source_date,o.received_at,o.source_payload,p.carrier,p.parcel_count,p.bl,p.selection FROM partial_deliveries p JOIN orders o ON o.id=p.order_id WHERE p.id=$1',[id])).rows[0];
  if(d?.carrier==='gofo'&&!saved)return readableGofoPdf(current,{...d,label_bl:d.bl?.label,external_reference:d.bl?.external_reference||d.reference,lines:(d.selection||[]).map(l=>({target_sku:l.sku,target_quantity:l.quantity}))});
- return d?.channel==='temu'&&d.carrier==='temu'?addTemuBlNumbers(current,temuBlReferences([d])):current;
+ return d?.channel==='temu'&&d.carrier==='temu'?addTemuBlNumbers(current,temuBlReferences([d])):d?hospitalRecipientPdf(current,{...d,erp_live:{...d.erp_live,bl:d.bl}},d.carrier,index+1,Math.max(1,Number(d.parcel_count)||1)):current;
 }
 export async function initializeSkuCopies(db){await db.exec(`CREATE TABLE IF NOT EXISTS label_sku_copies(id TEXT PRIMARY KEY,document_key TEXT NOT NULL,order_id TEXT NOT NULL,source_hash TEXT NOT NULL,context_hash TEXT NOT NULL,before_pdf BYTEA NOT NULL,pdf BYTEA NOT NULL,replacements JSONB NOT NULL,user_email TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now()); CREATE INDEX IF NOT EXISTS label_sku_copies_document ON label_sku_copies(document_key,created_at DESC);`);}
 export async function skuContextHash(db,orderId){
