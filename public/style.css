@@ -454,3 +454,6 @@ main:has(#view-import-shopify:not([hidden])) #movement-watch-panel,
 #amazon-delivery-settings .amazon-department-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(62px,1fr));gap:6px;margin-top:12px}
 #amazon-delivery-settings .amazon-department-grid label{display:flex;align-items:center;gap:6px;margin:0;padding:6px;border-radius:5px;background:rgba(127,127,127,.1);cursor:pointer}
 #amazon-delivery-settings .amazon-department-grid input{width:auto;margin:0;flex:none}
+
+.amazon-delivery-estimate.amazon-gofo48{display:block;color:#065f46;background:#d1fae5;border:1px solid #6ee7b7;border-radius:5px;padding:5px 7px;font-weight:700;font-size:12px;line-height:1.35}
+.client-attention{color:#a40000;font-weight:700}
