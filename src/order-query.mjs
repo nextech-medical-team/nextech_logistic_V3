@@ -25,6 +25,12 @@ export function orderQuery(params,orderIds=null){
  const args=[],parts=["archived=false"];if(params.getAll('problem').some(Boolean)||params.getAll('problem-label').some(Boolean)||params.getAll('status').flatMap(v=>v.split(',')).includes('__problems'))parts.push(activeProblemOrderSql);const add=(sql,value)=>{args.push(value);parts.push(sql.replaceAll('?', '$'+args.length));};
  if(orderIds!==null)add('orders.id=ANY(?::text[])',orderIds);
  const terms=searchTerms(params.get('search'));
+ const lookup=String(params.get('search')||'').trim();
+ if(/^(?:#?\d{5,}|C\d{6,}|SHO\d{8})$/i.test(lookup)){
+ args.push(lookup);const key='$'+args.length;
+ parts[0]="(archived=false OR (archived=true AND (source_reference="+key+" OR reference="+key+" OR split_part(reference,' / import annulé',1)="+key+" OR erp_live->'bc'->>'label'="+key+" OR erp_live->'bl'->>'label'="+key+")))";
+ }
+
  if(terms.length){
   // One bound pattern array keeps large pasted lists from repeating correlated joins.
   args.push(terms.map(term=>'%'+term.replace(/[%_\\]/g,'\\$&')+'%'));
