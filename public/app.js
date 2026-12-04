@@ -486,7 +486,8 @@ function amazonDeliveryHtml(o){
  const business=o.amazon_business?'<small style="color:#a40000;font-weight:700">🔴 Amazon Business · GLS obligatoire</small>':'';
  const reason=business+(exclusion&&o.carrier==='gls'?'<small class="amazon-department-routing">Département '+esc(exclusion.department)+' exclu de GOFO → GLS</small>':'');
  if(!e)return reason;
- const label=e.state==='configured'?(e.workDays===1?'Zone rapide · ':'')+'Livraison estimée : '+e.workDays+' jour'+(e.workDays>1?'s':'')+' ouvré'+(e.workDays>1?'s':'')+' · '+(e.workDays*24)+'h indicatives':e.state==='partial_deliveries'?'Délai par livraison à confirmer':'Délai de livraison à confirmer';
+ const gofo48=o.carrier==='gofo'&&e.carrier==='gofo'&&e.state==='configured'&&e.workDays===2;
+ const label=gofo48?'Zone GOFO 48 h · délai à renseigner dans Amazon':e.state==='configured'?(e.workDays===1?'Zone rapide · ':'')+'Livraison estimée : '+e.workDays+' jour'+(e.workDays>1?'s':'')+' ouvré'+(e.workDays>1?'s':'')+' · '+(e.workDays*24)+'h indicatives':e.state==='partial_deliveries'?'Délai par livraison à confirmer':'Délai de livraison à confirmer';
  const detail=e.state==='configured'?'Grille configurée · départ '+e.originPostal+' · département '+e.department+' · délai estimé, hors jours non travaillés.':'Renseigner la grille par transporteur, entrepôt de départ et département dans les règles transporteurs.';
- return reason+'<small class="amazon-delivery-estimate" title="'+esc(detail)+'">'+esc(label)+'</small>';
+ return reason+'<small class="amazon-delivery-estimate"'+(gofo48?' style="display:block;color:#065f46;background:#d1fae5;border:1px solid #6ee7b7;border-radius:5px;padding:5px 7px;font-weight:700"':'')+' title="'+esc(detail)+'">'+esc(label)+'</small>';
 }
