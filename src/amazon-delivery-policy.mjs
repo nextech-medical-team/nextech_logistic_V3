@@ -45,3 +45,20 @@ export function amazonDeliveryEstimate(order,config){
  const days=matches[0].workDays;if(!Number.isInteger(days)||days<1||days>10)return {...base,originPostal,state:'unconfigured',workDays:null};
  return {...base,originPostal,state:'configured',workDays:days};
 }
+
+export function isAmazonBusiness(order){
+ if(order.channel!=='amazon')return false;
+ return Object.entries(order.source_payload||{}).some(([key,value])=>['isbusinessorder','isb2b','b2b'].includes(key.toLowerCase().replace(/[^a-z0-9]/g,''))&&['true','yes','1','oui'].includes(String(value).trim().toLowerCase()));
+}
+export function applyAmazonBusiness(route,order,config){
+ if(!isAmazonBusiness(order))return route;
+ return {...route,carrier:'gls',parcels:Math.ceil(route.weight/config.maxParcelKg),amazonBusinessRouting:true};
+}
+export function hospitalAttention(order){
+ const names=[order.recipient,order.erp_live?.customer?.label,order.erp_live?.bc?.customer?.label,order.erp_live?.bl?.shipping_address?.label];
+ const text=names.filter(Boolean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ');
+ const hospital=/\b(CH|CHU|CHI|HUS)\b|CENTRE HOSPITALIER|HOPITAUX UNIVERSITAIRES/.test(text);
+ if(!hospital)return null;
+ for(const [pattern,label] of [[/\bMONTLUCON\b/,'CH Montluçon'],[/\bNANTES\b/,'CH Nantes'],[/\bCAUX\b.*\bSEINE\b/,'CH Caux Vallée de Seine'],[/\bSTRASBOURG\b|\bHUS\b/,'CH Strasbourg']])if(pattern.test(text))return label;
+ return null;
+}

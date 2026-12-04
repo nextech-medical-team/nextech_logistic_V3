@@ -16,7 +16,7 @@ export function labelDownloadFilename(input,job,now=new Date()){
  const parts=Object.fromEntries(new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(now).map(x=>[x.type,x.value]));
  const stamp=`${parts.year}-${parts.month}-${parts.day}_${parts.hour}h${parts.minute}m${parts.second}s`;
  const selections=[['ids','commande'],['deliveryIds','livraison'],['temuReferences','reference-TEMU']].flatMap(([key,label])=>{const n=new Set(input[key]||[]).size;return n?[`${n}-${label==='reference-TEMU'?(n>1?'references-TEMU':'reference-TEMU'):label+(n>1?'s':'')}`]:[];});
- const managers={amazon_standard:'Amazon-Standard',amazon_prime:'Amazon-Prime',amazon_priority:'Amazon-Priority',shopify_boutique:'Nextech-Boutique',shopify_relay:'Nextech-Relais',temu:'TEMU',tender:'Appels-offres',samples:'Echantillons',rakuten:'Rakuten'};
+ const managers={amazon_business:'Amazon-Business',amazon_standard:'Amazon-Standard',amazon_prime:'Amazon-Prime',amazon_priority:'Amazon-Priority',shopify_boutique:'Nextech-Boutique',shopify_relay:'Nextech-Relais',temu:'TEMU',tender:'Appels-offres',samples:'Echantillons',rakuten:'Rakuten'};
  const items=job.items||[],unique=[...new Set(items.map(x=>x.manager))];
  const scope=items.length===1?items[0].reference:unique.length===1&&managers[unique[0]]?managers[unique[0]]:'';
  const safe=String(scope).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,45);

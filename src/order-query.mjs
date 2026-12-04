@@ -52,7 +52,7 @@ export function orderQuery(params,orderIds=null){
    const clauses=["coalesce(suspension->'problemDeferral'->>'active','false')='true'"],rest=values.filter(v=>v!=='__deferred');
    if(rest.length){args.push(rest);clauses.push(column+'=ANY($'+args.length+'::text[])');}parts.push('('+clauses.join(' OR ')+')');
   }else if(key==='channel'){
-   const ordinary=values.filter(v=>!v.startsWith('amazon_')&&!v.startsWith('shopify_')),amazon=values.filter(v=>['amazon_standard','amazon_prime','amazon_priority','shopify_boutique','shopify_relay'].includes(v)),clauses=[];
+   const ordinary=values.filter(v=>!v.startsWith('amazon_')&&!v.startsWith('shopify_')),amazon=values.filter(v=>['amazon_business','amazon_standard','amazon_prime','amazon_priority','shopify_boutique','shopify_relay'].includes(v)),clauses=[];
    // Erplain AOs belong to the displayed tender manager, not the broad Erplain bucket.
    // Keep this read-only classification shared by lists, counts and filtered exports.
    const managerChannel=managerChannelSql;
