@@ -1,3 +1,4 @@
+import {dailyTrackingWindow} from './tracking-sync-schedule.mjs';
 import {randomUUID} from 'node:crypto';
 import {trackingSyncClients} from './tracking-sync-clients.mjs';
 import {loadTrackingTargets,trackingSyncStore} from './tracking-sync-store.mjs';
@@ -11,7 +12,7 @@ function selectedTrackingOrders(ids){
  return [...new Set(ids)];
 }
 
-export function trackingSyncService(db,directory,{env=process.env,shouldStop=()=>false,clients=()=>trackingSyncClients(directory)}={}){
+export function trackingSyncService(db,directory,{env=process.env,shouldStop=()=>false,clients=()=>trackingSyncClients(directory),now=()=>new Date()}={}){
  let running=false,nextAutomaticCheck=0;
  const store=trackingSyncStore(db);
  async function capabilities(){
@@ -36,7 +37,11 @@ export function trackingSyncService(db,directory,{env=process.env,shouldStop=()=
   nextAutomaticCheck=Date.now()+60000;
   const controls=(await db.query("SELECT value FROM settings WHERE key='background_tasks'")).rows[0]?.value||{};
   if(controls['automatic-tracking-status']!==true||controls['tracking-sync']===false||!(await capabilities()).canApply)return;
-  // Select a bounded, oldest-first batch. Failed/unknown reads wait an hour too.
+  const schedule=(await db.query("SELECT value FROM settings WHERE key='automatic_tracking_schedule'")).rows[0]?.value;
+  const window=schedule?.mode==='daily'?dailyTrackingWindow(now()):null;
+  if(window&&(!window.due||(schedule.startsAt&&Date.parse(window.cutoff)<Date.parse(schedule.startsAt))))return;
+  // A daily run covers orders present at 07:00 and visits each once, even after restart.
+  const since=window?.cutoff||new Date(now().getTime()-3600000).toISOString();
   const ids=(await db.query(`SELECT o.id FROM orders o
    WHERE NOT o.archived AND coalesce(o.suspension->>'active','false')<>'true'
    AND NOT (o.suspension ? 'erplainCancellation')
@@ -44,11 +49,12 @@ export function trackingSyncService(db,directory,{env=process.env,shouldStop=()=
    AND ((NOT o.partial_mode AND o.erp_live->'bl'->>'id' ~ '^[0-9]+$'
      AND coalesce(o.erp_live->'bl'->>'status','') NOT IN ('delivered','cancelled','unpublished'))
     OR (o.partial_mode AND EXISTS(SELECT 1 FROM partial_deliveries p WHERE p.order_id=o.id AND p.environment='production' AND p.status='ready' AND p.bl->>'id' ~ '^[0-9]+$' AND coalesce(p.bl->>'status','') NOT IN ('delivered','cancelled','unpublished'))))
-   AND NOT EXISTS(SELECT 1 FROM tracking_sync_observations h WHERE h.order_id=o.id AND h.created_at>now()-interval '1 hour')
+   AND ($2::timestamptz IS NULL OR o.received_at<=$2::timestamptz)
+   AND NOT EXISTS(SELECT 1 FROM tracking_sync_observations h WHERE h.order_id=o.id AND h.created_at>=$1::timestamptz)
    AND (EXISTS(SELECT 1 FROM carrier_jobs c WHERE c.order_id=o.id AND c.environment='production' AND c.status='ready')
     OR EXISTS(SELECT 1 FROM partial_deliveries p WHERE p.order_id=o.id AND p.environment='production' AND p.status='ready')
     OR EXISTS(SELECT 1 FROM temu_label_jobs t WHERE t.reference=o.reference AND t.status='complete'))
-   ORDER BY (SELECT max(h.created_at) FROM tracking_sync_observations h WHERE h.order_id=o.id) NULLS FIRST,o.id LIMIT 5`)).rows.map(r=>r.id);
+   ORDER BY (SELECT max(h.created_at) FROM tracking_sync_observations h WHERE h.order_id=o.id) NULLS FIRST,o.id LIMIT 5`,[since,window?.cutoff||null])).rows.map(r=>r.id);
   if(ids.length)await db.query(`INSERT INTO tracking_sync_runs(id,requested_by,mode,order_ids) VALUES($1,'system:automatic-tracking','apply',$2) ON CONFLICT DO NOTHING`,[randomUUID(),JSON.stringify(ids)]);
  }
  async function run(){
