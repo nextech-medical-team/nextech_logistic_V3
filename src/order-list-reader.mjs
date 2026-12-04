@@ -1,4 +1,4 @@
-import {isAmazonBusiness,hospitalAttention} from './amazon-delivery-policy.mjs';
+import {isAmazonBusiness,hospitalAttention,isNewAmazonImport} from './amazon-delivery-policy.mjs';
 import {loadRouting} from './routing.mjs';
 import {amazonDeliveryEstimate} from './amazon-delivery-policy.mjs';
 import {orderQuery} from './order-query.mjs';
@@ -37,7 +37,7 @@ export async function readOrdersPage(db,{p='/api/orders',url,connection,cachedOr
 
 
       for(const row of rows){
-        row.amazon_business=isAmazonBusiness(row);row.hospital_attention=hospitalAttention(row);
+        row.amazon_business=isAmazonBusiness(row)&&isNewAmazonImport(row);row.hospital_attention=hospitalAttention(row);
 
         const amounts=(row.price_sources||[]).map(l=>l.itemprice??l.totalht??l.totalttc);delete row.price_sources;
 

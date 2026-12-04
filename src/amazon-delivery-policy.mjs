@@ -51,7 +51,7 @@ export function isAmazonBusiness(order){
  return Object.entries(order.source_payload||{}).some(([key,value])=>['isbusinessorder','isb2b','b2b'].includes(key.toLowerCase().replace(/[^a-z0-9]/g,''))&&['true','yes','1','oui'].includes(String(value).trim().toLowerCase()));
 }
 export function applyAmazonBusiness(route,order,config){
- if(!isAmazonBusiness(order))return route;
+ if(!isAmazonBusiness(order)||!isNewAmazonImport(order))return route;
  return {...route,carrier:'gls',parcels:Math.ceil(route.weight/config.maxParcelKg),amazonBusinessRouting:true};
 }
 export function hospitalAttention(order){
@@ -62,3 +62,6 @@ export function hospitalAttention(order){
  for(const [pattern,label] of [[/\bMONTLUCON\b/,'CH Montluçon'],[/\bNANTES\b/,'CH Nantes'],[/\bCAUX\b.*\bSEINE\b/,'CH Caux Vallée de Seine'],[/\bSTRASBOURG\b|\bHUS\b/,'CH Strasbourg']])if(pattern.test(text))return label;
  return null;
 }
+
+export const amazonNewImportCutover='2026-12-04T18:53:56.266Z';
+export function isNewAmazonImport(order){return order.channel==='amazon'&&Date.parse(order.received_at)>=Date.parse(amazonNewImportCutover);}

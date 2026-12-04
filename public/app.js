@@ -483,11 +483,11 @@ function orderDeferralPreviewHtml(o){
 function amazonDeliveryHtml(o){
  if(o.channel!=='amazon')return '';
  const e=o.delivery_estimate,exclusion=o.amazon_department_routing;
- const business=o.amazon_business?'<small style="color:#a40000;font-weight:700">🔴 Amazon Business · GLS obligatoire</small>':'';
+ const business=o.amazon_business&&Date.parse(o.received_at)>=Date.parse('2026-12-04T18:53:56.266Z')?'<small style="color:#a40000;font-weight:700">🔴 Amazon Business · GLS obligatoire</small>':'';
  const reason=business+(exclusion&&o.carrier==='gls'?'<small class="amazon-department-routing">Département '+esc(exclusion.department)+' exclu de GOFO → GLS</small>':'');
  if(!e)return reason;
  // The revised badge applies only to orders imported after the user's cutover.
- const newGofo48Import=Date.parse(o.received_at)>=Date.parse('2026-12-04T19:00:13Z');
+ const newGofo48Import=Date.parse(o.received_at)>=Date.parse('2026-12-04T18:53:56.266Z');
  const gofo48=newGofo48Import&&o.carrier==='gofo'&&e.carrier==='gofo'&&e.state==='configured'&&e.workDays===2;
  const label=gofo48?'Zone GOFO 48 h · délai à renseigner dans Amazon':e.state==='configured'?(e.workDays===1?'Zone rapide · ':'')+'Livraison estimée : '+e.workDays+' jour'+(e.workDays>1?'s':'')+' ouvré'+(e.workDays>1?'s':'')+' · '+(e.workDays*24)+'h indicatives':e.state==='partial_deliveries'?'Délai par livraison à confirmer':'Délai de livraison à confirmer';
  const detail=e.state==='configured'?'Grille configurée · départ '+e.originPostal+' · département '+e.department+' · délai estimé, hors jours non travaillés.':'Renseigner la grille par transporteur, entrepôt de départ et département dans les règles transporteurs.';
