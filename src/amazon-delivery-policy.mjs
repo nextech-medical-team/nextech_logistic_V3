@@ -64,4 +64,4 @@ export function hospitalAttention(order){
 }
 
 export const amazonNewImportCutover='2026-12-04T18:53:56.266Z';
-export function isNewAmazonImport(order){return order.channel==='amazon'&&Date.parse(order.received_at)>=Date.parse(amazonNewImportCutover);}
+export function isNewAmazonImport(order){return order.channel==='amazon'&&new Date(order.received_at).getTime()>=Date.parse(amazonNewImportCutover);}

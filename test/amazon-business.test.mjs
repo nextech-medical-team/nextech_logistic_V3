@@ -4,7 +4,7 @@ import {isAmazonBusiness,hospitalAttention} from '../src/amazon-delivery-policy.
 import {chosenRoute,defaultRouting} from '../src/routing.mjs';
 test('Business markers route Amazon to GLS including a manual GOFO choice, while consumer and other channels retain routing',()=>{
  for(const source_payload of [{isbusinessorder:'true'},{IsBusinessOrder:true},{'is-business-order':'YES'},{isB2B:1}]){
-  const o={received_at:'2026-12-04T18:53:56.266Z',channel:'amazon',source_payload,address:{country:'FR',postal:'75001'},transport_choice:'gofo'};
+  const o={received_at:new Date('2026-12-04T18:53:56.266Z'),channel:'amazon',source_payload,address:{country:'FR',postal:'75001'},transport_choice:'gofo'};
   assert.equal(isAmazonBusiness(o),true);assert.equal(chosenRoute(o,1,defaultRouting).carrier,'gls');assert.equal(chosenRoute(o,61,defaultRouting).parcels,3);
  }
  for(const source_payload of [{isbusinessorder:'false'},{isbusinessorder:'0'},{company:'Some company'},{}])assert.equal(chosenRoute({channel:'amazon',source_payload,address:{country:'FR',postal:'75001'}},1,defaultRouting).carrier,'gofo');
