@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {isAmazonBusiness,hospitalAttention} from '../src/amazon-delivery-policy.mjs';
 import {chosenRoute,defaultRouting} from '../src/routing.mjs';
-test('Business markers route Amazon to GLS including a manual GOFO choice, while consumer and other channels retain routing',()=>{
+test('Business markers identify the filter category without changing Amazon routing by weight or manual choice',()=>{
  for(const source_payload of [{isbusinessorder:'true'},{IsBusinessOrder:true},{'is-business-order':'YES'},{isB2B:1}]){
-  const o={received_at:new Date('2026-12-04T18:53:56.266Z'),channel:'amazon',source_payload,address:{country:'FR',postal:'75001'},transport_choice:'gofo'};
-  assert.equal(isAmazonBusiness(o),true);assert.equal(chosenRoute(o,1,defaultRouting).carrier,'gls');assert.equal(chosenRoute(o,61,defaultRouting).parcels,3);
+  const o={received_at:new Date('2026-12-04T18:53:56.266Z'),channel:'amazon',source_payload,address:{country:'FR',postal:'75001'}};
+  assert.equal(isAmazonBusiness(o),true);assert.equal(chosenRoute(o,1,defaultRouting).carrier,'gofo');assert.equal(chosenRoute(o,61,defaultRouting).carrier,'gls');assert.equal(chosenRoute(o,61,defaultRouting).parcels,3);
+  assert.equal(chosenRoute({...o,transport_choice:'gofo'},61,defaultRouting).carrier,'gofo');
  }
  for(const source_payload of [{isbusinessorder:'false'},{isbusinessorder:'0'},{company:'Some company'},{}])assert.equal(chosenRoute({channel:'amazon',source_payload,address:{country:'FR',postal:'75001'}},1,defaultRouting).carrier,'gofo');
  assert.equal(chosenRoute({channel:'amazon',received_at:'2026-12-03T11:16:43Z',source_payload:{isbusinessorder:true},address:{country:'FR',postal:'75001'}},1,defaultRouting).carrier,'gofo');

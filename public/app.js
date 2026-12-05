@@ -483,8 +483,7 @@ function orderDeferralPreviewHtml(o){
 function amazonDeliveryHtml(o){
  if(o.channel!=='amazon')return '';
  const e=o.delivery_estimate,exclusion=o.amazon_department_routing;
- const business=o.amazon_business&&new Date(o.received_at).getTime()>=Date.parse('2026-12-04T18:53:56.266Z')?'<small class="client-attention">🔴 Amazon Business · GLS obligatoire</small>':'';
- const reason=business+(exclusion&&o.carrier==='gls'?'<small class="amazon-department-routing">Département '+esc(exclusion.department)+' exclu de GOFO → GLS</small>':'');
+ const reason=exclusion&&o.carrier==='gls'?'<small class="amazon-department-routing">Département '+esc(exclusion.department)+' exclu de GOFO → GLS</small>':'';
  const instruction=o.amazon_shipping_instruction?.message?'<small class="amazon-shipping-instruction">'+esc(o.amazon_shipping_instruction.message)+'</small>':'';
  if(!e)return reason+instruction;
  // The revised badge applies only to orders imported after the user's cutover.

@@ -7,8 +7,8 @@ test('GOFO 48h configured destinations have a green Amazon instruction without c
  assert.equal(context.amazonDeliveryHtml({...base,channel:'temu'}),'');
 });
 
-test('historical Business orders have no new red mandatory-routing badge',()=>{
- const o={channel:'amazon',amazon_business:true,received_at:'2026-12-03T11:16:43Z',carrier:'gls'};assert.doesNotMatch(context.amazonDeliveryHtml(o),/GLS obligatoire/);assert.match(context.amazonDeliveryHtml({...o,received_at:'2026-12-04T18:53:56.266Z'}),/GLS obligatoire/);
+test('Amazon Business orders do not display a mandatory GLS rule',()=>{
+ const o={channel:'amazon',amazon_business:true,received_at:'2026-12-04T18:53:56.266Z',carrier:'gls'};assert.doesNotMatch(context.amazonDeliveryHtml(o),/GLS obligatoire/);
 });
 
 test('badge styles are in a self-hosted stylesheet allowed by the production CSP',async()=>{const css=await readFile(new URL('../public/style.css',import.meta.url),'utf8');assert.match(css,/\.amazon-delivery-estimate\.amazon-gofo48/);assert.match(css,/#065f46/);const index=await readFile(new URL('../public/index.html',import.meta.url),'utf8');assert.match(index,/href="\/style\.css/);assert.doesNotMatch(context.amazonDeliveryHtml({channel:'amazon',received_at:'2026-12-04T18:53:56.266Z',carrier:'gofo',delivery_estimate:{carrier:'gofo',state:'configured',workDays:2}}),/style=/);});

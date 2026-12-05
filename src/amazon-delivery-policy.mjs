@@ -50,11 +50,6 @@ export function isAmazonBusiness(order){
  if(order.channel!=='amazon')return false;
  return Object.entries(order.source_payload||{}).some(([key,value])=>['isbusinessorder','isb2b','b2b'].includes(key.toLowerCase().replace(/[^a-z0-9]/g,''))&&['true','yes','1','oui'].includes(String(value).trim().toLowerCase()));
 }
-export function applyAmazonBusiness(route,order,config){
- if(!isAmazonBusiness(order)||!isNewAmazonImport(order))return route;
- return {...route,carrier:'gls',parcels:Math.ceil(route.weight/config.maxParcelKg),amazonBusinessRouting:true};
-}
-
 function isAmazonPrime(order){
  if(order?.channel!=='amazon')return false;
  return Object.entries(order.source_payload||{}).some(([key,value])=>['isprime','isprimeorder','amazonprime'].includes(key.toLowerCase().replace(/[^a-z0-9]/g,''))&&['true','yes','1','oui'].includes(String(value).trim().toLowerCase()));
