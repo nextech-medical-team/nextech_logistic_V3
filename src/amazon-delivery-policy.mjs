@@ -76,8 +76,10 @@ export function amazonShippingInstruction(order,config){
 export function amazonShippingLabelMessage(order,config){
  const instruction=amazonShippingInstruction(order,config);
  if(instruction)return instruction.message;
- if(order?.channel==='amazon'&&isNewAmazonImport(order)&&!isAmazonBusiness(order)&&!isAmazonPriority(order)&&!isAmazonPrime(order)&&amazonGofo48HourZone(order,config))
-  return 'Amazon Standard · étiquette GOFO avec suivi';
+ if(order?.channel==='amazon'&&isNewAmazonImport(order)&&!isAmazonPriority(order)&&amazonGofo48HourZone(order,config)){
+  if(isAmazonBusiness(order))return 'Amazon Business · étiquette GOFO avec suivi';
+  if(!isAmazonPrime(order))return 'Amazon Standard · étiquette GOFO avec suivi';
+ }
  return null;
 }
 export function applyAmazonOutsideGofo48(route,order,config){
