@@ -72,6 +72,14 @@ export function amazonShippingInstruction(order,config){
   ?{carrier:'gls',message:'Amazon Prime · étiquette GLS avec suivi (GLS uniquement)'}
   :{carrier:'gofo',message:'Amazon Standard · étiquette GOFO sans suivi'};
 }
+// Display guidance only: this message does not participate in carrier selection.
+export function amazonShippingLabelMessage(order,config){
+ const instruction=amazonShippingInstruction(order,config);
+ if(instruction)return instruction.message;
+ if(order?.channel==='amazon'&&isNewAmazonImport(order)&&!isAmazonBusiness(order)&&!isAmazonPriority(order)&&!isAmazonPrime(order)&&amazonGofo48HourZone(order,config))
+  return 'Amazon Standard · étiquette GOFO avec suivi';
+ return null;
+}
 export function applyAmazonOutsideGofo48(route,order,config){
  const instruction=amazonShippingInstruction(order,config);
  if(!instruction)return route;
