@@ -54,6 +54,34 @@ export function applyAmazonBusiness(route,order,config){
  if(!isAmazonBusiness(order)||!isNewAmazonImport(order))return route;
  return {...route,carrier:'gls',parcels:Math.ceil(route.weight/config.maxParcelKg),amazonBusinessRouting:true};
 }
+
+function isAmazonPrime(order){
+ if(order?.channel!=='amazon')return false;
+ return Object.entries(order.source_payload||{}).some(([key,value])=>['isprime','isprimeorder','amazonprime'].includes(key.toLowerCase().replace(/[^a-z0-9]/g,''))&&['true','yes','1','oui'].includes(String(value).trim().toLowerCase()));
+}
+function isAmazonPriority(order){
+ return Object.entries(order?.source_payload||{}).some(([key,value])=>['shipservicelevel','shippingservicelevel'].includes(key.toLowerCase().replace(/[^a-z0-9]/g,''))&&String(value).trim().toLowerCase()==='priority');
+}
+export function amazonGofo48HourZone(order,config){
+ if(order?.channel!=='amazon')return false;
+ const destination=amazonDestination(order),department=departmentFromPostal(destination.postal,destination.country);
+ if(!department)return false;
+ const originPostal=config.amazonDeliveryOrigins?.gofo||'';
+ return (config.amazonDeliveryRules||[]).some(rule=>rule.carrier==='gofo'&&rule.originPostal===originPostal&&rule.department===department&&Number(rule.workDays)===2);
+}
+export function amazonShippingInstruction(order,config){
+ if(order?.channel!=='amazon'||!isNewAmazonImport(order)||isAmazonBusiness(order)||isAmazonPriority(order))return null;
+ const destination=amazonDestination(order);
+ if(!departmentFromPostal(destination.postal,destination.country)||amazonGofo48HourZone(order,config))return null;
+ return isAmazonPrime(order)
+  ?{carrier:'gls',message:'Amazon Prime · étiquette GLS avec suivi (GLS uniquement)'}
+  :{carrier:'gofo',message:'Amazon Standard · étiquette GOFO sans suivi'};
+}
+export function applyAmazonOutsideGofo48(route,order,config){
+ const instruction=amazonShippingInstruction(order,config);
+ if(!instruction)return route;
+ return {...route,carrier:instruction.carrier,parcels:instruction.carrier==='gls'?Math.ceil(route.weight/config.maxParcelKg):1,amazonShippingInstruction:instruction.message};
+}
 export function hospitalAttention(order){
  const names=[order.recipient,order.erp_live?.customer?.label,order.erp_live?.bc?.customer?.label,order.erp_live?.bl?.shipping_address?.label];
  const text=names.filter(Boolean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ');
