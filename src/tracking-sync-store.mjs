@@ -43,7 +43,7 @@ export function trackingSyncStore(db){
   },
   async withLock(target,fn){
    const controls=(await db.query("SELECT value FROM settings WHERE key='background_tasks'")).rows[0]?.value||{};
-   if(controls.lifecycle!==false)throw Error('Le traitement lifecycle a été réactivé : synchronisation dédiée suspendue');
+   if(controls.lifecycle!==false&&controls['automatic-tracking-status']!==true)throw Error('Le traitement lifecycle a été réactivé : synchronisation dédiée suspendue');
    // Share the existing lifecycle lock so the two processes cannot write this BL together.
    await db.query(`INSERT INTO document_lifecycle(bl_id,order_id,partial_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[String(target.blId),target.orderId,target.partialId||null]);
    const claimed=await db.query(`UPDATE document_lifecycle SET locked=true WHERE bl_id=$1 AND order_id=$2 AND partial_id IS NOT DISTINCT FROM $3::text AND locked=false RETURNING bl_id`,[String(target.blId),target.orderId,target.partialId||null]);

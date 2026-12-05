@@ -25,6 +25,12 @@ export function orderQuery(params,orderIds=null){
  const args=[],parts=["archived=false"];if(params.getAll('problem').some(Boolean)||params.getAll('problem-label').some(Boolean)||params.getAll('status').flatMap(v=>v.split(',')).includes('__problems'))parts.push(activeProblemOrderSql);const add=(sql,value)=>{args.push(value);parts.push(sql.replaceAll('?', '$'+args.length));};
  if(orderIds!==null)add('orders.id=ANY(?::text[])',orderIds);
  const terms=searchTerms(params.get('search'));
+ const lookup=String(params.get('search')||'').trim();
+ if(/^(?:#?\d{5,}|C\d{6,}|SHO\d{8})$/i.test(lookup)){
+ args.push(lookup);const key='$'+args.length;
+ parts[0]="(archived=false OR (archived=true AND (source_reference="+key+" OR reference="+key+" OR split_part(reference,' / import annulé',1)="+key+" OR erp_live->'bc'->>'label'="+key+" OR erp_live->'bl'->>'label'="+key+")))";
+ }
+
  if(terms.length){
   // One bound pattern array keeps large pasted lists from repeating correlated joins.
   args.push(terms.map(term=>'%'+term.replace(/[%_\\]/g,'\\$&')+'%'));
@@ -52,7 +58,7 @@ export function orderQuery(params,orderIds=null){
    const clauses=["coalesce(suspension->'problemDeferral'->>'active','false')='true'"],rest=values.filter(v=>v!=='__deferred');
    if(rest.length){args.push(rest);clauses.push(column+'=ANY($'+args.length+'::text[])');}parts.push('('+clauses.join(' OR ')+')');
   }else if(key==='channel'){
-   const ordinary=values.filter(v=>!v.startsWith('amazon_')&&!v.startsWith('shopify_')),amazon=values.filter(v=>['amazon_standard','amazon_prime','amazon_priority','shopify_boutique','shopify_relay'].includes(v)),clauses=[];
+   const ordinary=values.filter(v=>!v.startsWith('amazon_')&&!v.startsWith('shopify_')),amazon=values.filter(v=>['amazon_business','amazon_standard','amazon_prime','amazon_priority','shopify_boutique','shopify_relay'].includes(v)),clauses=[];
    // Erplain AOs belong to the displayed tender manager, not the broad Erplain bucket.
    // Keep this read-only classification shared by lists, counts and filtered exports.
    const managerChannel=managerChannelSql;

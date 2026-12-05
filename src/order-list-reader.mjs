@@ -1,3 +1,4 @@
+import {isAmazonBusiness,hospitalAttention,isNewAmazonImport,amazonShippingInstruction} from './amazon-delivery-policy.mjs';
 import {loadRouting} from './routing.mjs';
 import {amazonDeliveryEstimate} from './amazon-delivery-policy.mjs';
 import {orderQuery} from './order-query.mjs';
@@ -36,6 +37,7 @@ export async function readOrdersPage(db,{p='/api/orders',url,connection,cachedOr
 
 
       for(const row of rows){
+        row.amazon_business=isAmazonBusiness(row)&&isNewAmazonImport(row);row.hospital_attention=hospitalAttention(row);
 
         const amounts=(row.price_sources||[]).map(l=>l.itemprice??l.totalht??l.totalttc);delete row.price_sources;
 
@@ -68,7 +70,11 @@ export async function readOrdersPage(db,{p='/api/orders',url,connection,cachedOr
         rows=paginateProblemOrders(matched,page,pageSize).rows;
         await orderPageDetails(db,rows,'display');
       }
-      if(rows.some(r=>r.channel==='amazon')){const routing=await loadRouting(db);for(const row of rows)if(row.channel==='amazon')row.delivery_estimate=amazonDeliveryEstimate(row,routing);}
+      if(rows.some(r=>r.channel==='amazon')){const routing=await loadRouting(db);for(const row of rows)if(row.channel==='amazon'){
+        row.delivery_estimate=amazonDeliveryEstimate(row,routing);
+        const hasExistingLabel=!!row.carrier_job||!!row.source_payload?.externalLabel?.active||['shipped','in_transit','delivered'].includes(row.tracking_status)||['ready','production_ready'].includes(row.label_status);
+        row.amazon_shipping_instruction=hasExistingLabel?null:amazonShippingInstruction(row,routing);
+      }}
       for(const row of rows)projectCurrentDiagnostics(row);
       return {rows,transportStats,summary,total,page,pages:Math.max(1,Math.ceil(total/pageSize))};
       

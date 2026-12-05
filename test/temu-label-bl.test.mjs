@@ -69,14 +69,14 @@ test('v1 copies migrate their bottom BL strip into the header without adding lab
 
 test('served TEMU labels use the correct parent, grouped and partial BL while keeping saved SKU editions',async t=>{
  const e=new PGlite(),calls=[],db={query:async(q,p)=>{calls.push(q);return e.query(q,p);},exec:q=>e.exec(q)};t.after(()=>e.close());
- await e.exec(`CREATE TABLE orders(id text PRIMARY KEY,reference text,channel text,erp_live jsonb,carrier text,address jsonb,transport_choice text,parcel_count int,partial_mode boolean,source_date timestamptz,received_at timestamptz,source_payload jsonb);
+ await e.exec(`CREATE TABLE orders(id text PRIMARY KEY,reference text,channel text,recipient text,erp_live jsonb,carrier text,address jsonb,transport_choice text,parcel_count int,partial_mode boolean,source_date timestamptz,received_at timestamptz,source_payload jsonb);
  CREATE TABLE temu_label_jobs(reference text PRIMARY KEY,result jsonb);
  CREATE TABLE lines(id text,order_id text,source_line text,source_sku text,quantity numeric,target_sku text,target_quantity numeric);
  CREATE TABLE mappings(channel text,source_sku text,target_sku text,source_qty numeric,target_qty numeric);
  CREATE TABLE carrier_jobs(order_id text,carrier text,tracking jsonb,reference text);
  CREATE TABLE carrier_documents(order_id text,document_index int);
  CREATE TABLE extra_parcels(id text,order_id text,carrier text,tracking jsonb,status text,created_at timestamptz);
- CREATE TABLE partial_deliveries(id text,order_id text,carrier text,bl jsonb,selection jsonb,tracking jsonb);`);
+ CREATE TABLE partial_deliveries(id text,order_id text,carrier text,parcel_count int,bl jsonb,selection jsonb,tracking jsonb,created_at timestamptz DEFAULT now());`);
  await initializeSkuCopies(db);
  const ref='PO-069-1',other='PO-069-2',raw=await label();
  for(const [id,reference,bl] of [['o1',ref,'SHO00000001'],['o2',other,'SHO00000002']]){

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {departmentFromPostal,validateAmazonDelivery,amazonDeliveryEstimate} from '../src/amazon-delivery-policy.mjs';
+import {departmentFromPostal,validateAmazonDelivery,amazonDeliveryEstimate,amazonShippingInstruction} from '../src/amazon-delivery-policy.mjs';
 import {chosenRoute,configuredRoute,defaultRouting,validateRouting,loadRouting} from '../src/routing.mjs';
 
-const policy={gofoExcludedDepartments:['75','2B','971'],amazonDeliveryOrigins:{gofo:'02100',gls:'77540'},amazonDeliveryRules:[{carrier:'gofo',originPostal:'02100',department:'13',workDays:1},{carrier:'gls',originPostal:'77540',department:'75',workDays:2}]};
+const policy={gofoExcludedDepartments:['75','2B','971'],amazonDeliveryOrigins:{gofo:'02100',gls:'77540'},amazonDeliveryRules:[{carrier:'gofo',originPostal:'02100',department:'13',workDays:1},{carrier:'gofo',originPostal:'02100',department:'91',workDays:2},{carrier:'gls',originPostal:'77540',department:'75',workDays:2}]};
 const config=()=>({...structuredClone(defaultRouting),...structuredClone(policy)});
 const order=(postal='75001',carrier='gofo')=>({channel:'amazon',carrier,address:{country:'FR',postal},erp_live:{}});
 test('French departments preserve leading zeros, distinguish Corsica and overseas, and refuse unknown destinations',()=>{
@@ -21,6 +21,23 @@ test('Amazon threshold and department exclusion select GLS without affecting oth
  assert.equal(chosenRoute({...order(),channel:'shopify',source_payload:{shopifyDeliveryMode:'direct'}},2,config()).carrier,'gofo');
  assert.equal(configuredRoute('amazon',2,config(),'BE','75001').carrier,'gls');
  assert.equal(chosenRoute(order(''),2,config()).carrier,'gofo');
+});
+test('new Amazon Standard and Prime imports outside GOFO 48-hour departments use their requested carrier',()=>{
+ const fresh={received_at:'2026-12-05T08:00:00Z'};
+ const standard={...order('31000'),...fresh,source_payload:{}};
+ assert.equal(chosenRoute(standard,8,config()).carrier,'gofo');
+ assert.match(amazonShippingInstruction(standard,config()).message,/GOFO sans suivi/);
+ const prime={...order('31000'),...fresh,source_payload:{isPrime:true}};
+ assert.equal(chosenRoute(prime,1,config()).carrier,'gls');
+ assert.match(amazonShippingInstruction(prime,config()).message,/GLS avec suivi/);
+ const zone={...order('91000'),...fresh,source_payload:{isPrime:true}};
+ assert.equal(chosenRoute(zone,1,config()).carrier,'gofo');
+ assert.equal(amazonShippingInstruction(zone,config()),null);
+ const old={...standard,received_at:'2026-12-04T18:53:00Z'};
+ assert.equal(chosenRoute(old,8,config()).carrier,'gls');
+ assert.equal(amazonShippingInstruction(old,config()),null);
+ const priority={...prime,source_payload:{shipServiceLevel:'Priority',isPrime:true}};
+ assert.equal(amazonShippingInstruction(priority,config()),null);
 });
 test('BL destination has authority over an older Amazon order address',()=>{
  const o={...order('13001'),erp_live:{bl:{id:'BL',shipping_address:{country:'FR',postal_code:'75001'}}}};

@@ -102,3 +102,53 @@ test('routes : consultation autorisée, lancement réservé aux rôles opératio
  await assert.rejects(trackingSyncRoutes({...base,req:{method:'POST'}}),{status:403});assert.equal(queued,0);
  await trackingSyncRoutes({...base,user:{role:'operator'},req:{method:'POST'}});assert.equal(response.s,202);assert.equal(queued,1);
 });
+
+test('automatic tracking is opt-in, advances verified BL with lifecycle enabled and respects hourly backoff',async()=>{
+ const db=await createTrackingTestDb();
+ try{
+  await initializeTrackingSync(db);
+  await db.query("UPDATE settings SET value=$1 WHERE key='background_tasks'",[JSON.stringify({lifecycle:true})]);
+  let status='ready_to_ship',writes=0,reads=0;
+  const options={env:{ERPLAIN_LIVE_WRITES:'1'},clients:()=>({
+   carrier:{read:async(c,e,tracking)=>{reads++;return [{carrier:c,tracking,code:'INTRANSIT',at:'2026-01-01T10:00:00Z'}];}},
+   temuFor:async()=>{throw Error('TEMU unavailable');},
+   gateway:{verifyLive:async()=>{},readBL:async id=>({id,status,orders:{data:[{id:'10',status:'confirmed'}]}}),setBLStatus:async(id,next)=>{writes++;status=next;}}
+  })};
+  await trackingSyncService(db,'/unused',options).run();assert.equal(reads,0);
+  await db.query("UPDATE settings SET value=$1 WHERE key='background_tasks'",[JSON.stringify({lifecycle:true,'automatic-tracking-status':true})]);
+  await db.query("UPDATE orders SET suspension='{}' WHERE id='o1'");
+  await trackingSyncService(db,'/unused',options).run();
+  assert.equal(writes,1);assert.equal(status,'shipped');
+  assert.equal((await db.query("SELECT erp_live->'bl'->>'status' AS status FROM orders WHERE id='o1'")).rows[0].status,'shipped');
+  const before=reads;
+  await trackingSyncService(db,'/unused',options).run();assert.equal(reads,before);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM tracking_sync_runs')).rows[0].n,1);
+ }finally{await db.close();}
+});
+
+test('daily schedule waits for 07:00, processes the morning snapshot once and resumes after restart',async()=>{
+ const db=await createTrackingTestDb();
+ try{
+  await initializeTrackingSync(db);
+  await db.query("UPDATE settings SET value=$1 WHERE key='background_tasks'",[JSON.stringify({lifecycle:true,'automatic-tracking-status':true})]);
+  await db.query("INSERT INTO settings VALUES('automatic_tracking_schedule','{\"mode\":\"daily\"}')");
+  const day=new Date(Date.now()-86400000).toISOString().slice(0,10);
+  const {dailyTrackingWindow}=await import('../src/tracking-sync-schedule.mjs');
+  const cutoff=dailyTrackingWindow(new Date(day+'T12:00:00Z')).cutoff;
+  let clock=new Date(Date.parse(cutoff)-1),reads=0;
+  await db.query("UPDATE orders SET received_at=$1",[new Date(Date.parse(cutoff)-1000)]);
+  // This order arrived after today's snapshot and must wait for tomorrow.
+  await db.query("UPDATE orders SET received_at=$1 WHERE id='o2'",[new Date(Date.parse(cutoff)+1000)]);
+  const options={now:()=>clock,env:{ERPLAIN_LIVE_WRITES:'1'},clients:()=>({
+   carrier:{read:async(c,e,tracking)=>{reads++;return [{carrier:c,tracking,code:'ANNOUNCED',at:'2026-01-01T10:00:00Z'}];}},
+   temuFor:async()=>{throw Error('Unavailable');},
+   gateway:{verifyLive:async()=>{},readBL:async id=>({id,status:'ready_to_ship',orders:{data:[{id:'10',status:'confirmed'}]}}),setBLStatus:async()=>{throw Error('Unexpected write');}}
+  })};
+  await trackingSyncService(db,'/unused',options).run();assert.equal(reads,0);
+  clock=new Date(cutoff);await trackingSyncService(db,'/unused',options).run();assert.equal(reads,2);
+  const rows=(await db.query('SELECT DISTINCT order_id FROM tracking_sync_observations ORDER BY order_id')).rows;
+  assert.deepEqual(rows.map(r=>r.order_id),['o1','o3']);
+  await trackingSyncService(db,'/unused',options).run();assert.equal(reads,2);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM tracking_sync_runs')).rows[0].n,1);
+ }finally{await db.close();}
+});

@@ -2,7 +2,7 @@ const {PGlite}=await import(process.env.NEXTECH_TEST_PGLITE_MODULE||'@electric-s
 export async function createTrackingTestDb(){
  const db=new PGlite();
   await db.exec(`
-   CREATE TABLE orders(id text primary key,reference text,channel text,carrier text,transport_choice text,simulation boolean DEFAULT false,partial_mode boolean DEFAULT false,suspension jsonb DEFAULT '{}',source_payload jsonb DEFAULT '{}',erp_live jsonb,archived boolean DEFAULT false,tracking_status text);
+   CREATE TABLE orders(id text primary key,reference text,channel text,carrier text,transport_choice text,simulation boolean DEFAULT false,partial_mode boolean DEFAULT false,suspension jsonb DEFAULT '{}',source_payload jsonb DEFAULT '{}',erp_live jsonb,archived boolean DEFAULT false,tracking_status text,received_at timestamptz DEFAULT now());
    CREATE TABLE carrier_jobs(order_id text primary key,carrier text,environment text,status text,tracking jsonb);
    CREATE TABLE extra_parcels(id text,order_id text,carrier text,environment text,status text,tracking text);
    CREATE TABLE partial_deliveries(id text,order_id text,carrier text,environment text,status text,tracking jsonb,bl jsonb);
