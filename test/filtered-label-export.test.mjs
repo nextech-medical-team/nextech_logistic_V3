@@ -30,6 +30,10 @@ test('merged PDF includes all 501 orders and their additional parcels without so
  const db={query:async(sql,args)=>{
   assert.ok(sql.startsWith('SELECT'),'read-only document collection');
   if(sql.startsWith('SELECT orders.*'))return {rows:[{id:args[0],reference:args[0],channel:'amazon',carrier:'gls',skus:['SKU'],erp_live:{}}]};
+  if(sql.startsWith('SELECT * FROM orders'))return {rows:[{id:args[0],reference:args[0],channel:'amazon',carrier:'gls',recipient:'Client test',source_payload:{},erp_live:{}}]};
+  if(sql.startsWith('SELECT * FROM lines'))return {rows:[]};
+  if(sql.startsWith('SELECT count(*)::int n FROM carrier_documents'))return {rows:[{n:1}]};
+  if(sql.startsWith('SELECT id,carrier FROM extra_parcels'))return {rows:[]};
   if(sql.startsWith('SELECT d.pdf,d.document_index FROM carrier_documents'))return {rows:[{pdf:bytes,document_index:0}]};
   if(sql.startsWith('SELECT id,pdf FROM extra_parcels'))return {rows:args[0]==='order-0'?[{id:'extra',pdf:bytes}]:[]};
   if(sql.startsWith('SELECT source_hash,pdf,order_id,created_at FROM label_sku_copies'))return {rows:[{source_hash:before,pdf:bytes,order_id:args[0],created_at:'2026-10-01'}]};

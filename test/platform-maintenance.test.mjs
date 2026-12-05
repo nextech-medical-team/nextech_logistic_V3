@@ -97,6 +97,6 @@ test('Linux publication lock accepts the inherited locked descriptor and refuses
  const moduleUrl=new URL('../src/platform-hold-maintenance.mjs',import.meta.url).href;
  const script=`import assert from 'node:assert/strict';import {assertPlatformMaintenanceLock as check} from ${JSON.stringify(moduleUrl)};await check(9,${JSON.stringify(lock)});await assert.rejects(check(10,${JSON.stringify(lock)}),/Verrou exclusif indisponible/);await assert.rejects(check(11,${JSON.stringify(lock)}),/Descripteur du verrou différent/);console.log('LOCK_PASS');`;
  try{
-  const result=await promisify(execFile)('/bin/bash',['-c','exec 9>"$1"; flock -x 9; exec 10>"$1"; exec 11>"$2"; "$3" --input-type=module -e "$4"','lock-test',lock,other,process.execPath,script]);assert.ok(result.stdout.includes('LOCK_PASS'));
+  await promisify(execFile)('/bin/bash',['-c','exec 9>"$1"; flock -x 9; exec 10>"$1"; exec 11>"$2"; "$3" --input-type=module -e "$4"','lock-test',lock,other,process.execPath,script]);
  }finally{for(const file of [lock,other])await unlink(file);await rmdir(directory);}
 });

@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {selectProblemOrders,paginateProblemOrders,WITHOUT_DIAGNOSTIC} from '../src/problem-typology.mjs';
 import {currentProblemClassifier} from '../src/problem-typology-reader.mjs';
 import {orderQuery} from '../src/order-query.mjs';
+import {isAmazonBusiness,hospitalAttention,isNewAmazonImport} from '../src/amazon-delivery-policy.mjs';
 
 test('missing stock has a verification label while explicit shortage stays distinct',()=>{
  const classify=currentProblemClassifier();
@@ -59,7 +60,7 @@ async function route(path,query,{all=false}={}){
  const db={query:async(q,args)=>{if(q.startsWith('SELECT id FROM orders'))return {rows:rows.filter(o=>o.issue).map(o=>({id:o.id}))};sql={q,args};return {rows:structuredClone(rows)};}};
  db.readTransaction=read=>read(db);
  const statistics=async(_db,_params,ids)=>{statsIds=ids;return {transportStats:[],summary:{total:ids.length}};},cached=async()=>({transportStats:[],summary:{total:120}});
- const dependencies={orderQuery,managerSql:'NULL',partialAllocationSql:'NULL',orderPageDetails:async()=>{},projectCurrentDiagnostics:o=>o,selectProblemOrders,paginateProblemOrders,currentProblemClassifier,orderStatistics:statistics};
+ const dependencies={orderQuery,managerSql:'NULL',partialAllocationSql:'NULL',orderPageDetails:async()=>{},projectCurrentDiagnostics:o=>o,selectProblemOrders,paginateProblemOrders,currentProblemClassifier,orderStatistics:statistics,isAmazonBusiness,hospitalAttention,isNewAmazonImport};
  const reader=new Function(...Object.keys(dependencies),readerBody+';return readOrdersPage;')(...Object.values(dependencies));
  await execute(path,{method:'GET'},new URL('https://example.test'+path+'?'+query),db,orderQuery,'NULL','NULL',async()=>{},o=>o,{snapshot:async()=>({configured:true})},{status:()=>({})},selectProblemOrders,paginateProblemOrders,currentProblemClassifier,statistics,cached,(_res,status,data)=>{assert.equal(status,200);out=data;},{},(db,options)=>reader(db,{...options,all}));
  return {out,sql,statsIds};
