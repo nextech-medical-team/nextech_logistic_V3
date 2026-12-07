@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "ef02289d9fe392d72ea01dfbb713fa416915340a",
-  "reason": "Corriger l’affichage Amazon Prime/Business après la réduction des données de commande, puis publier la correction sur V3."
+  "baseCommit": "f63678e6f80f2f5edd8e47f90c23a1a0b25f63ee",
+  "reason": "Déployer le correctif de validation des colis supplémentaires sur un BL partiel encore prêt à expédier."
 }
