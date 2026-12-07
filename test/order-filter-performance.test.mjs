@@ -12,6 +12,7 @@ import {selectProblemOrders} from '../src/problem-typology.mjs';
 import {currentProblemClassifier} from '../src/problem-typology-reader.mjs';
 import {orderReadTransaction} from '../src/order-read-transaction.mjs';
 import {orderSummaryCache} from '../src/order-summary-cache.mjs';
+import {orderQuery} from '../src/order-query.mjs';
 
 test('order reads commit before returning, scope JIT to a read-only snapshot and release pooled clients on failure',async()=>{
  for(const failure of [null,'read','commit']){
@@ -34,6 +35,27 @@ test('summary cache retains revision invalidation and uses the active read snaps
  assert.deepEqual(await cached(new URLSearchParams('page=2'),reader),first);assert.equal(calls,1);
  revision='2';assert.equal((await cached(new URLSearchParams(),reader)).summary.total,2);
  assert.ok(snapshots.every(db=>db===reader));
+});
+
+test('complete marketplace references prefer order identity and retain the document and SKU fallback',async()=>{
+ const db=await openDatabase();
+ try{
+  await db.exec("ALTER TABLE orders ADD COLUMN erp_live jsonb NOT NULL DEFAULT '{}'; CREATE TABLE partial_deliveries(order_id text,bl jsonb)");
+  const amazon='404-1111111-2222222',temu='PO-069-12345678901234567',fallback='408-4444444-5555555';
+  await db.query(`INSERT INTO orders(id,channel,reference,source_reference,recipient,address) VALUES
+   ('amazon','amazon',$1,$1,'Exact reference','{}'),
+   ('linked','amazon','Recovered local reference',$1,'Matched original reference','{}'),
+   ('temu','temu',$2,$2,'TEMU','{}'),
+   ('other','amazon','Some other reference',null,$1,'{}')`,[amazon,temu]);
+  await db.query(`INSERT INTO lines(id,order_id,source_line,source_sku,quantity) VALUES ('line','other','1',$1,1)`,[fallback]);
+  await db.query("INSERT INTO partial_deliveries VALUES ('other',jsonb_build_object('label',$1::text))",['SHO00000001']);
+  const search=async value=>{const q=orderQuery(new URLSearchParams({search:value}));return (await db.query('SELECT id FROM orders '+q.where+' ORDER BY id',q.args)).rows.map(o=>o.id);};
+  assert.deepEqual(await search(amazon),['amazon','linked']);
+  assert.deepEqual(await search(temu.toLowerCase()),['temu']);
+  assert.deepEqual(await search(fallback),['other']);
+  assert.deepEqual(await search('SHO00000001'),['other']);
+  assert.deepEqual(await search('404-1111111'),['amazon','linked','other']);
+ }finally{await db.close();}
 });
 
 test('existing core databases receive the history index without changing jobs or latest-job order',async()=>{

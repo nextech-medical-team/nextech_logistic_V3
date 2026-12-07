@@ -237,7 +237,7 @@ async function users(){const r=await api('/api/users');$('user-rows').innerHTML=
 
 async function audit(){const r=await api('/api/audit');$('audit-rows').innerHTML=r.rows.map(a=>`<tr><td>${esc(new Date(a.created_at).toLocaleString('fr-FR'))}</td><td>${esc(a.user_email)}</td><td>${esc(a.action)}</td><td>${esc(JSON.stringify(a.detail))}</td></tr>`).join('');}
 
-async function show(view){currentView=view;document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-'+view);document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('title').textContent=({orders:'Commandes',imports:'Imports','import-shopify':'Import Shopify',mappings:'Correspondances SKU','negative-stocks':'Stocks négatifs',products:'Poids produits',connections:'Connexions',users:'Équipe',audit:'Journal des actions'})[view];try{if(view==='orders')await Promise.all([stats(),orders()]);if(view==='products')await products();if(view==='mappings')await mappings();if(view==='users')await users();if(view==='audit')await audit();if(view==='connections')await catalogStatus();}catch(e){flash(e,true);}}
+async function show(view){currentView=view;document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-'+view);document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('title').textContent=({orders:'Commandes',imports:'Imports','import-shopify':'Import Shopify',mappings:'Correspondances SKU','negative-stocks':'Stocks négatifs',products:'Poids produits',connections:'Connexions',users:'Équipe',audit:'Journal des actions'})[view];try{if(view==='orders')await Promise.all([stats(),orders()]);if(view==='products')await products();if(view==='mappings')await mappings();if(view==='users')await users();if(view==='audit')await audit();if(view==='connections')await Promise.all([catalogStatus(),refreshErplainProgress()]);}catch(e){flash(e,true);}}
 
 // Persist the active workspace module across reloads, scoped to each signed-in user.
 let workspaceNavigationReady=false;
@@ -360,7 +360,7 @@ let progressLoading=false;
 
 async function refreshErplainProgress(){
 
- if(!user||document.hidden||progressLoading)return;progressLoading=true;
+ if(!user||currentView!=='connections'||document.hidden||progressLoading)return;progressLoading=true;
 
  try{const r=await api('/api/erplain/progress'),o=r.orders;
 

@@ -39,13 +39,18 @@ export function orderQuery(params,orderIds=null){
   const clauses=fields.map(field=>field+' ILIKE ANY('+p+')');
   clauses.push("EXISTS (SELECT 1 FROM partial_deliveries search_delivery WHERE search_delivery.order_id=orders.id AND (search_delivery.bl->>'label' ILIKE ANY("+p+") OR search_delivery.bl->>'id' ILIKE ANY("+p+")))");
   clauses.push("EXISTS (SELECT 1 FROM lines search_line LEFT JOIN mappings search_mapping ON search_mapping.channel=orders.channel AND search_mapping.source_sku=search_line.source_sku WHERE search_line.order_id=orders.id AND (search_line.source_sku ILIKE ANY("+p+") OR coalesce(search_line.target_sku,search_mapping.target_sku) ILIKE ANY("+p+")))");
-  const rawSearch=String(params.get('search')||'').trim();
   // A numeric identifier can itself contain spaces. Prefer its whole exact match
   // when present; otherwise retain the existing grouped-reference search.
-  if(/^\d+(?:[ \u00a0]+\d+)+$/.test(rawSearch)){
-   args.push(rawSearch.replace(/[ \u00a0]+/g,' '));const exactParam='$'+args.length;
+  if(/^\d+(?:[ \u00a0]+\d+)+$/.test(lookup)){
+   args.push(lookup.replace(/[ \u00a0]+/g,' '));const exactParam='$'+args.length;
    const normalized=field=>"regexp_replace(btrim("+field+"),'[[:space:]]+',' ','g')";
    const exactFor=alias=>'('+normalized(alias+'.reference')+'='+exactParam+' OR EXISTS (SELECT 1 FROM lines exact_line LEFT JOIN mappings exact_mapping ON exact_mapping.channel='+alias+'.channel AND exact_mapping.source_sku=exact_line.source_sku WHERE exact_line.order_id='+alias+'.id AND ('+normalized('exact_line.source_sku')+'='+exactParam+' OR '+normalized('coalesce(exact_line.target_sku,exact_mapping.target_sku)')+'='+exactParam+')))';
+   parts.push('(CASE WHEN EXISTS (SELECT 1 FROM orders exact_order WHERE exact_order.archived=false AND '+exactFor('exact_order')+') THEN '+exactFor('orders')+' ELSE ('+clauses.join(' OR ')+') END)');
+  }else if(/^(?:\d{3}-\d{7}-\d{7}|PO-\d{3}-\d{14,})$/i.test(lookup)){
+   // A complete marketplace reference normally identifies an order directly.
+   // Keep the broader lookup when the reference is only in a document or line.
+   args.push(lookup.toUpperCase());const exactParam='$'+args.length;
+   const exactFor=alias=>'('+alias+'.reference='+exactParam+' OR '+alias+'.source_reference='+exactParam+')';
    parts.push('(CASE WHEN EXISTS (SELECT 1 FROM orders exact_order WHERE exact_order.archived=false AND '+exactFor('exact_order')+') THEN '+exactFor('orders')+' ELSE ('+clauses.join(' OR ')+') END)');
   }else parts.push('('+clauses.join(' OR ')+')');
  }

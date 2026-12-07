@@ -41,11 +41,12 @@ function orderRowVersions(snapshot,partial,diagnostics){
  };
 })();
 (()=>{
- let stream,timer,active=false,pending=false,refreshing=false;
- function schedule(delay=250){if(!timer)timer=setTimeout(flush,delay);}
+ let stream,timer,active=false,pending=false,refreshing=false,nextOrdersRefresh=0;
+ function schedule(delay=250){if(!timer)timer=setTimeout(flush,currentView==='orders'?Math.max(delay,nextOrdersRefresh-Date.now()):delay);}
  const refresh=()=>{pending=true;schedule();};
  async function flush(){timer=null;if(refreshing)return;if(typeof user==='undefined'||!user||document.hidden)return;refreshing=true;pending=false;
   const attemptedView=currentView,attemptedVersion=orderRequestVersion,attemptedQuery=lastOrdersQuery,attemptedUser=user,attemptedFlashRevision=orderFlashRevision,attemptedRenderRevision=orderRenderAttemptRevision;
+  if(attemptedView==='orders')nextOrdersRefresh=Date.now()+3000;
   const attemptedFlash=$('flash'),attemptedText=attemptedFlash.textContent,attemptedClass=attemptedFlash.className;
   try{if(currentView==='orders'){const refreshed=await refreshOrdersQuietly();if(refreshed===true&&currentView===attemptedView&&lastOrdersQuery===attemptedQuery&&user===attemptedUser&&(orderRenderAttemptRevision===attemptedRenderRevision||orderAcceptedRenderRevision===orderRenderAttemptRevision))clearOrderRefreshFailureNotice();else pending=true;}else if(currentView==='products')await products();else if(currentView==='shipments')await shipments();else if(currentView==='stocks'&&typeof stocksView==='function')await stocksView();}
   catch(e){pending=true;const renderFailure=e&&typeof e==='object'?orderRefreshRenderErrors.get(e):null;if(attemptedView==='orders'&&currentView==='orders'&&(attemptedVersion===orderRequestVersion||(renderFailure?.version===orderRequestVersion&&renderFailure?.query===attemptedQuery))&&attemptedQuery===lastOrdersQuery&&attemptedUser===user&&attemptedFlashRevision===orderFlashRevision&&$('flash')===attemptedFlash&&attemptedFlash.textContent===attemptedText&&attemptedFlash.className===attemptedClass){flash('Actualisation momentanément indisponible : '+displayErrorMessage(e),true);const node=$('flash');orderRefreshFailureNotice={node,text:node.textContent,className:node.className};}}

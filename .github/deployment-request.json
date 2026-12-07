@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "d84dad369a4c90785d3273468503a5eeb7a28465",
-  "reason": "Appliquer le statut du BL partiel dans le worker de colis supplémentaires et conserver le blocage des commandes annulées."
+  "baseCommit": "835d4b80c69a2c68412e53a4070c57e34b623cd1",
+  "reason": "Accélérer la recherche de commandes et réduire la charge des rafraîchissements et lectures automatiques."
 }
