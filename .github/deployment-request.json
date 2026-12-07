@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "770a821cf0dece2205622c81eaf2fd3ed7e94c3b",
-  "reason": "Déployer les changements Amazon Standard/Prime et leurs livraisons partielles, avec les alertes hôpitaux et la synchronisation automatique des statuts transporteurs."
+  "baseCommit": "dcd37b8a84a2d45856578eb4e998bc0d6d1ba723",
+  "reason": "Afficher le message d’étiquette YT avec suivi pour Amazon Prime dans les zones GOFO 48 h, sans modifier transporteurs ni étiquettes existantes."
 }
