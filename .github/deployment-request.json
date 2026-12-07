@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "f79970146181f121a9cbf7783a2996c3b93530bf",
-  "reason": "Retenter la publication des optimisations Erplain après validation complète locale des contrôles."
+  "baseCommit": "2f4bbde",
+  "reason": "Corriger l’affichage Amazon Prime/Business après la réduction des données de commande, puis publier la correction sur V3."
 }

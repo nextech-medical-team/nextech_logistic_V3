@@ -48,13 +48,16 @@ export function amazonDeliveryEstimate(order,config){
 
 export function isAmazonBusiness(order){
  if(order.channel!=='amazon')return false;
+ if(order.account_manager==='amazon_business'||order.amazon_business===true)return true;
  return Object.entries(order.source_payload||{}).some(([key,value])=>['isbusinessorder','isb2b','b2b'].includes(key.toLowerCase().replace(/[^a-z0-9]/g,''))&&['true','yes','1','oui'].includes(String(value).trim().toLowerCase()));
 }
 function isAmazonPrime(order){
  if(order?.channel!=='amazon')return false;
+ if(order.account_manager==='amazon_prime'||order.amazon_prime===true)return true;
  return Object.entries(order.source_payload||{}).some(([key,value])=>['isprime','isprimeorder','amazonprime'].includes(key.toLowerCase().replace(/[^a-z0-9]/g,''))&&['true','yes','1','oui'].includes(String(value).trim().toLowerCase()));
 }
 function isAmazonPriority(order){
+ if(order?.account_manager==='amazon_priority'||order?.amazon_priority===true)return true;
  return Object.entries(order?.source_payload||{}).some(([key,value])=>['shipservicelevel','shippingservicelevel'].includes(key.toLowerCase().replace(/[^a-z0-9]/g,''))&&String(value).trim().toLowerCase()==='priority');
 }
 export function amazonGofo48HourZone(order,config){
