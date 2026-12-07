@@ -13,17 +13,17 @@ test('explicit retry delays survive transport and queued recovery without a minu
  assert.equal(erplainRetryDelay(response(null),4),900000);
  for(const retryAfter of [undefined,null,'',NaN,Infinity,-1])assert.equal(Date.parse(quotaReadRetryAt({retryAfter},0)),60000);
 });
-test('only official v2 GraphQL endpoint gets faster spacing below 2 requests per second',async()=>{
- assert.equal(erplainRequestInterval('https://api.erplain.app/graphql'),600);
+test('the shared v2 GraphQL interval is longer than a second',async()=>{
+ assert.equal(erplainRequestInterval('https://api.erplain.app/graphql'),1100);
  for(const url of ['https://api.erplain.app/file/1','https://api.erplain.app/vapor/signed-storage-url','https://example.test/graphql'])assert.equal(erplainRequestInterval(url),1600);
  const calls=[];let slots=0;
- await erplainFetch({apiKey:'fake'},'https://api.erplain.app/graphql',()=>({method:'POST'}),{readOnly:true,slot:async(key,interval)=>{assert.equal(key,'erplain:shared');assert.equal(interval,600);slots++;},fetchImpl:async()=>{calls.push('sent');return calls.filter(x=>x==='sent').length===1?response('2'):new Response('{"data":{}}');},defer:async(key,ms)=>{assert.equal(key,'erplain:shared');assert.equal(ms,2000);calls.push('pause');}});
+ await erplainFetch({apiKey:'fake'},'https://api.erplain.app/graphql',()=>({method:'POST'}),{readOnly:true,slot:async(key,interval)=>{assert.equal(key,'erplain:shared');assert.equal(interval,1100);slots++;},fetchImpl:async()=>{calls.push('sent');return calls.filter(x=>x==='sent').length===1?response('2'):new Response('{"data":{}}');},defer:async(key,ms)=>{assert.equal(key,'erplain:shared');assert.equal(ms,2000);calls.push('pause');}});
  assert.equal(slots,2);assert.deepEqual(calls,['sent','pause','sent']);
 });
 
-test('concurrent v2 connectors share spacing and never send three calls in one second',async()=>{
+test('concurrent v2 connectors share spacing and never send two calls in one second',async()=>{
  const sent=[];
  await Promise.all(Array.from({length:5},(_,i)=>erplainFetch({apiKey:'fake-'+i},'https://api.erplain.app/graphql',()=>({method:'POST'}),{readOnly:true,fetchImpl:async()=>{sent.push(Date.now());return new Response('{"data":{}}');}})));
  assert.equal(sent.length,5);
- for(let i=2;i<sent.length;i++)assert.ok(sent[i]-sent[i-2]>=1000,'all connectors must respect the shared two-per-second cap');
+ for(let i=1;i<sent.length;i++)assert.ok(sent[i]-sent[i-1]>=1000,'all connectors must respect the shared interval');
 });

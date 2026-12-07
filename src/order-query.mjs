@@ -26,6 +26,9 @@ export function orderQuery(params,orderIds=null){
  if(orderIds!==null)add('orders.id=ANY(?::text[])',orderIds);
  const terms=searchTerms(params.get('search'));
  const lookup=String(params.get('search')||'').trim();
+ if(params.get('recent-orders')==='1'&&!terms.length&&!params.get('from')&&!params.get('to')){
+  parts.push("(received_at IS NULL OR received_at>=now()-interval '30 days' OR NOT coalesce(tracking_status='delivered' AND invoice_status='paid' AND NOT partial_mode,false))");
+ }
  if(/^(?:#?\d{5,}|C\d{6,}|SHO\d{8})$/i.test(lookup)){
  args.push(lookup);const key='$'+args.length;
  parts[0]="(archived=false OR (archived=true AND (source_reference="+key+" OR reference="+key+" OR split_part(reference,' / import annulé',1)="+key+" OR erp_live->'bc'->>'label'="+key+" OR erp_live->'bl'->>'label'="+key+")))";

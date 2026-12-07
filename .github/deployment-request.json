@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "835d4b80c69a2c68412e53a4070c57e34b623cd1",
-  "reason": "Accélérer la recherche de commandes et réduire la charge des rafraîchissements et lectures automatiques."
+  "baseCommit": "bc79323a075de70194ca4e6cce916ae8680a713f",
+  "reason": "Espacer les appels Erplain et ajouter une période de 30 jours pour les commandes terminées."
 }

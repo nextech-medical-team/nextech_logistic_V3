@@ -8,7 +8,7 @@ La lecture et l'affichage de `ready_to_ship` restent autorisés. Aucun statut ex
 
 ## Débit et reprise du quota Erplain
 
-Pour `https://api.erplain.app/graphql`, les connecteurs utilisent un espacement partagé de 600 ms (environ 100 requêtes par minute hors pauses), sous la limite officielle v2 de 2 appels HTTP par seconde. Les autres endpoints conservent 1 600 ms. La file commune et la priorité des préparations sur les lectures de fond restent actives ; le débit concerne tous les connecteurs ensemble.
+Pour `https://api.erplain.app/graphql`, les connecteurs partagent un intervalle de 1 100 ms, soit environ 54 requêtes par minute hors pauses. Cet intervalle tient compte des refus observés en production. La limite documentée pour l’API v2 est de 2 appels HTTP par seconde. Les autres endpoints conservent un intervalle de 1 600 ms. La file partagée donne la priorité aux préparations sur les lectures de fond.
 
 Un `Retry-After` valide est respecté sans imposer systématiquement une minute supplémentaire (minimum local de 1 seconde au transport et 2 secondes pour la remise en file). En l’absence de délai exploitable, le repli progressif de 60 secondes à 15 minutes reste appliqué. Une pause partagée plus longue déjà enregistrée ne peut pas être raccourcie. Les écritures ne sont pas rejouées par le transport ; les réponses partielles sont préservées.
 

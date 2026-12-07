@@ -58,6 +58,24 @@ test('complete marketplace references prefer order identity and retain the docum
  }finally{await db.close();}
 });
 
+test('the recent orders view retains work in progress and allows historical lookups',async()=>{
+ const db=await openDatabase();
+ try{
+  await db.exec(`ALTER TABLE orders ADD COLUMN erp_live jsonb NOT NULL DEFAULT '{}'; CREATE TABLE partial_deliveries(order_id text,bl jsonb);
+    INSERT INTO orders(id,channel,reference,recipient,address,received_at,tracking_status,invoice_status,partial_mode) VALUES
+    ('old-paid','amazon','Old paid','Client','{}',now()-interval '31 days','delivered','paid',false),
+    ('old-unpaid','amazon','Old unpaid','Client','{}',now()-interval '31 days','delivered','not_due',false),
+    ('old-partial','amazon','Old partial','Client','{}',now()-interval '31 days','delivered','paid',true),
+    ('old-open','amazon','Old open','Client','{}',now()-interval '31 days','not_shipped','not_due',false),
+    ('new-paid','amazon','New paid','Client','{}',now()-interval '29 days','delivered','paid',false)`);
+  const read=async params=>{const q=orderQuery(new URLSearchParams(params));return (await db.query('SELECT id FROM orders '+q.where+' ORDER BY id',q.args)).rows.map(o=>o.id);};
+  assert.deepEqual(await read('recent-orders=1'),['new-paid','old-open','old-partial','old-unpaid']);
+  assert.deepEqual(await read('recent-orders=1&search=Old+paid'),['old-paid']);
+  assert.deepEqual(await read('recent-orders=1&from=2020-01-01'),['new-paid','old-open','old-paid','old-partial','old-unpaid']);
+  assert.ok((await read('')).includes('old-paid'));
+ }finally{await db.close();}
+});
+
 test('existing core databases receive the history index without changing jobs or latest-job order',async()=>{
  const directory=await mkdtemp(path.join(tmpdir(),'nextech-order-read-'));
  let db;

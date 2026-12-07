@@ -14,9 +14,9 @@ export function erplainRetryDelay(response,attempt=0,now=Date.now()){
  if(Number.isFinite(requested)&&requested>=0)return Math.max(1000,requested);
  return Math.min(900000,60000*2**Math.min(attempt,4));
 }
-// API v2 documents 2 HTTP calls/second; retain a 100 ms safety margin.
-// Other endpoints keep their existing conservative pacing.
-export function erplainRequestInterval(url){const u=new URL(url);return u.origin==='https://api.erplain.app'&&u.pathname==='/graphql'?600:1600;}
+// Production returns frequent 429s at 600 ms. Spread shared GraphQL traffic
+// over separate seconds while retaining the provider's Retry-After cooldown.
+export function erplainRequestInterval(url){const u=new URL(url);return u.origin==='https://api.erplain.app'&&u.pathname==='/graphql'?1100:1600;}
 export const erplainQuotaWaitMs=15000;
 export async function erplainFetch(config,url,buildOptions,{fetchImpl=fetch,readOnly=false,slot=apiAcquireSlot,defer=apiDefer,observe=observeErplainRequest}={}){
  const key=erplainBudgetKey(config);
