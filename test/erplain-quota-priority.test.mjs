@@ -20,7 +20,7 @@ test('foreground is preferred with one reserved background grant after four; unu
  assert.equal(erplainHead([{id:'only',traffic:'foreground'}],4).id,'only');
 });
 test('task scopes isolate concurrent foreground and background work',async()=>{
- assert.equal(erplainTaskTraffic('erplain-preparation'),'foreground');assert.equal(erplainTaskTraffic('read-services'),'background');
+ assert.equal(erplainTaskTraffic('erplain-preparation'),'foreground');assert.equal(erplainTaskTraffic('stock-resume'),'background');assert.equal(erplainTaskTraffic('read-services'),'background');
  await Promise.all(['foreground','background'].map(lane=>withErplainTraffic(lane,async()=>{await new Promise(r=>setTimeout(r,2));assert.equal(erplainTraffic(),lane);})));assert.equal(erplainTraffic(),'foreground');
 });
 test('in-memory weighted admission respects common cooldown and one shared interval',async()=>{

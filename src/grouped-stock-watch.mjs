@@ -32,7 +32,7 @@ export async function publishStockWatchObservations(db,rows){
  await db.query(`UPDATE order_recheck_monitor m SET state=m.state||jsonb_build_object('stockWatch',jsonb_build_object('status','watching','checkedAt',x.checked_at,'resources',x.resources)) FROM jsonb_to_recordset($1::jsonb) AS x(order_id text,checked_at text,resources int) WHERE m.order_id=x.order_id`,[JSON.stringify(rows)]);
 }
 
-export async function groupedStockPass(db,api,{candidateSql,allowed,fingerprint,readOrder,verified,enqueue,record,enabled,observe=async()=>{},now=()=>Date.now(),maxDocuments=20,maxVariants=100}){
+export async function groupedStockPass(db,api,{candidateSql,allowed,fingerprint,readOrder,verified,enqueue,record,enabled,observe=async()=>{},now=()=>Date.now(),maxDocuments=20,maxVariants=50}){
  const native=" AND o.erp_live->>'bcReservationPolicy'='erplain_bc_bl' AND coalesce(o.source_payload->>'erplainImported','false')<>'true' AND o.channel<>'tender'";
  const candidates=(await db.query(candidateSql+native+` ORDER BY o.processing_priority_at ASC NULLS LAST,e.updated_at,o.id`)).rows.filter(allowed);
  if(!candidates.length)return;
@@ -40,13 +40,15 @@ export async function groupedStockPass(db,api,{candidateSql,allowed,fingerprint,
  const watches=new Map((await db.query('SELECT * FROM stock_resume_watch WHERE order_id=ANY($1::text[])',[ids])).rows.map(x=>[x.order_id,x]));
  const resources=new Map((await db.query(`SELECT * FROM stock_resume_resources WHERE variant_id IN (SELECT jsonb_array_elements_text(variant_ids) FROM stock_resume_requirements WHERE order_id=ANY($1::text[]))`,[ids])).rows.map(x=>[x.variant_id,x]));
  let documents=0;
- // Poll each variant once per minute, irrespective of the number of orders.
+ // Poll each variant once every five minutes, irrespective of the number of
+ // orders. This is only a wake-up signal; document checks retain their own
+ // fresh stock validation before any BL can be created.
  const variantIds=[...new Set([...requirements.values()].flatMap(x=>x.variant_ids))];
  const due=variantIds.filter(id=>!resources.has(id)||stamp(resources.get(id).next_at)<=now()).sort((a,b)=>(stamp(resources.get(a)?.next_at||0)-stamp(resources.get(b)?.next_at||0))||a.localeCompare(b)).slice(0,maxVariants);
  if(due.length)await api.verify();
  for(let start=0;start<due.length&&enabled();start+=5){
   const batch=due.slice(start,start+5);
-  for(const id of batch)await db.query(`INSERT INTO stock_resume_resources(variant_id,next_at) VALUES($1,now()+interval '1 minute') ON CONFLICT(variant_id) DO UPDATE SET next_at=excluded.next_at`,[id]);
+  for(const id of batch)await db.query(`INSERT INTO stock_resume_resources(variant_id,next_at) VALUES($1,now()+interval '5 minutes') ON CONFLICT(variant_id) DO UPDATE SET next_at=excluded.next_at`,[id]);
   const query='query V3WaitingStock('+batch.map((_,i)=>'$v'+i+':ID!').join(',')+'){'+batch.map((_,i)=>`v${i}:Variant(id:$v${i}){id active track_inventory stock_levels(first:100){data{location{id} available on_hand} paginatorInfo{hasMorePages}}}`).join(' ')+'}';
   let result;
   try{result=await withErplainOrigin('stock-watch-poll',()=>withErplainTraffic('background',()=>api.request(query,Object.fromEntries(batch.map((id,i)=>['v'+i,id])))));}catch(error){for(const id of batch){await db.query('UPDATE stock_resume_resources SET last_error=$2 WHERE variant_id=$1',[id,error.message]);resources.set(id,{last_error:error.message});}break;}

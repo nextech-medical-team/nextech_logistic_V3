@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "be3144b48fe4a1490f6aa8ceac382abc6f0ed13a",
-  "reason": "Relancer la publication du message Amazon Prime après résolution certifiée du blocage de la file Section 7."
+  "baseCommit": "bb81bca4a17dbe4131ce17615cbfe9033c162604",
+  "reason": "Prioriser les actions utilisateur et réduire les lectures de surveillance stock qui saturent le quota Erplain."
 }

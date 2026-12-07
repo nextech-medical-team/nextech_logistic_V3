@@ -8,7 +8,10 @@ export function withErplainTraffic(traffic,fn){
  if(!['foreground','background'].includes(traffic))throw Error('Priorité Erplain invalide');
  return context.run(traffic,fn);
 }
-const foregroundTasks=new Set(['erplain-preparation','corrections','resolutions','resolutions-followup','partials','extra-parcels','carrier-gls','carrier-gofo','receipt-recovery','stock-resume']);
+// Automatic stock polling is a wake-up aid, not an interactive action. Keep it
+// behind user-triggered preparation, substitutions, partials, and labels so a
+// large stock backlog cannot consume the shared Erplain request budget.
+const foregroundTasks=new Set(['erplain-preparation','corrections','resolutions','resolutions-followup','partials','extra-parcels','carrier-gls','carrier-gofo','receipt-recovery']);
 export const erplainTaskTraffic=name=>foregroundTasks.has(name)?'foreground':'background';
 const deferred=delay=>Object.assign(Error('Quota partagé : lecture différée'),{code:'source_budget_deferred',retryAfter:String(Math.max(2,Math.ceil(delay/1000)))});
 

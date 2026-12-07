@@ -15,11 +15,11 @@ async function concurrentReference(config,query,variables,fetchImpl,load){
  const promise=Promise.resolve().then(load);pending.set(key,promise);
  try{return structuredClone(await promise);}finally{if(pending.get(key)===promise)pending.delete(key);}
 }
-// Only account identity, for ten seconds. Documents, stock, fiscal references,
+// Only account identity, for one minute. Documents, stock, fiscal references,
 // searches and mutation guards always use a fresh read.
 const allowed=new Map([
- ['query V3CheckAccount { Company { id label } }',10000],
- ['query V3RateLimitIdentity { Company { id } }',10000]
+ ['query V3CheckAccount { Company { id label } }',60000],
+ ['query V3RateLimitIdentity { Company { id } }',60000]
 ]);
 export async function sharedErplainReference(config,query,variables,fetchImpl,load){
  const ttl=allowed.get(query);
