@@ -9,6 +9,7 @@ test('additional parcel uses selected BL address, products and weight',()=>{
  const s=partialParcelShipment(order,delivery);assert.equal(s.label_bl,'SHO00746327');assert.equal(s.address.name,'BL client');assert.equal(s.address.postal,'13001');assert.deepEqual(s.lines,[{target_sku:'SKU-BL',target_quantity:2}]);assert.equal(s.weight_kg,25.457);
  for(const status of ['cancelled','shipped','delivered'])assert.throws(()=>partialParcelShipment(order,{...delivery,bl:{...delivery.bl,status}}));
  assert.throws(()=>partialParcelShipment({...order,suspension:{active:true}},delivery));
+ assert.throws(()=>partialParcelShipment({...order,tracking_status:'cancelled'},delivery),/annulée/);
  assert.throws(()=>partialParcelShipment(order,{...delivery,status:'review'}));
 });
 test('3 to 4 queues only one parcel, preserves BL and PDFs, and deduplicates retries',async()=>{
@@ -33,7 +34,7 @@ test('worker creates the extra parcel with selected BL context and preserves its
  const writes=[],job={id:'extra',order_id:'o',delivery_id:'d',carrier:'gls_pharma',environment:'production',parcel_index:4,parcel_total:4,status:'pending'};let sent;
  const db={query:async(sql,args=[])=>{
   if(sql.startsWith('SELECT * FROM extra_parcels'))return {rows:[job]};
-  if(sql.startsWith('SELECT * FROM orders'))return {rows:[structuredClone(order)]};
+  if(sql.startsWith('SELECT * FROM orders'))return {rows:[{...structuredClone(order),tracking_status:'delivered'}]};
   if(sql.startsWith('SELECT * FROM partial_deliveries'))return {rows:[structuredClone(delivery)]};
   if(sql.includes('temu_label_jobs'))return {rows:[]};
   if(sql.startsWith('SELECT')&&sql.includes('settings'))return {rows:[]};

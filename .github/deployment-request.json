@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "c1e9289eef7ceae22ec291cd0a72c713090380e3",
-  "reason": "Déployer le correctif de validation des colis supplémentaires sur un BL partiel encore prêt à expédier."
+  "baseCommit": "d84dad369a4c90785d3273468503a5eeb7a28465",
+  "reason": "Appliquer le statut du BL partiel dans le worker de colis supplémentaires et conserver le blocage des commandes annulées."
 }

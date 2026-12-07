@@ -12,7 +12,8 @@ export function partialParcelShipment(order,delivery){
  // A parent order can be marked delivered because an earlier BL was delivered,
  // while this specific BL is still ready_to_ship. Apply manual-label guards to
  // this BL's state, retaining cancellation, archive and suspension checks.
- assertManualLabelOrder({...shipment,tracking_status:'pending'},delivery.carrier,{manualChoice:true});
+ shipment.tracking_status=order.tracking_status==='cancelled'?'cancelled':'not_shipped';
+ assertManualLabelOrder(shipment,delivery.carrier,{manualChoice:true});
  if(addressIssue(address))throw Error(addressIssue(address));
  if(!(shipment.weight_kg>0)||!Number.isFinite(shipment.weight_kg))throw Error('Poids du colis absent');
  return shipment;
