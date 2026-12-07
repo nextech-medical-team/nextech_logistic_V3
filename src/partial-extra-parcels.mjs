@@ -9,7 +9,10 @@ export function partialParcelShipment(order,delivery){
  const a=delivery.bl.shipping_address;
  const address=a?{name:a.label,street:[a.address_1,a.address_2].filter(Boolean).join(' '),street1:a.address_1,street2:a.address_2||'',postal:a.postal_code,city:a.city,country:a.country,phone:a.phone||order.address?.phone,email:order.address?.email}:order.address;
  const shipment={...order,partial_mode:false,address,carrier:delivery.carrier,transport_choice:delivery.carrier,label_bl:delivery.bl.label,label_bl_id:delivery.bl.id,associated_bl_label:true,duplicate_of:order.id,erp_live:{...order.erp_live,bl:delivery.bl},weight_kg:Math.ceil(Number(delivery.weight_kg)/Number(delivery.parcel_count)*1000)/1000,lines:delivery.selection.map(l=>({target_sku:l.sku,target_quantity:l.quantity}))};
- assertManualLabelOrder(shipment,delivery.carrier,{manualChoice:true});
+ // A parent order can be marked delivered because an earlier BL was delivered,
+ // while this specific BL is still ready_to_ship. Apply manual-label guards to
+ // this BL's state, retaining cancellation, archive and suspension checks.
+ assertManualLabelOrder({...shipment,tracking_status:'pending'},delivery.carrier,{manualChoice:true});
  if(addressIssue(address))throw Error(addressIssue(address));
  if(!(shipment.weight_kg>0)||!Number.isFinite(shipment.weight_kg))throw Error('Poids du colis absent');
  return shipment;
