@@ -77,6 +77,7 @@ export function amazonShippingLabelMessage(order,config){
  const instruction=amazonShippingInstruction(order,config);
  if(instruction)return instruction.message;
  if(order?.channel==='amazon'&&isNewAmazonImport(order)&&!isAmazonPriority(order)&&amazonGofo48HourZone(order,config)){
+  if(isAmazonPrime(order))return 'Amazon Prime · étiquette YT + suivi';
   if(isAmazonBusiness(order))return 'Amazon Business · étiquette GOFO avec suivi';
   if(!isAmazonPrime(order))return 'Amazon Standard · étiquette GOFO avec suivi';
  }
