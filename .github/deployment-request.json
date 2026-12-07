@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "bcb2acfb3fb7644c9f9663ea354d16ab79402338",
-  "reason": "Afficher le message d’étiquette YT avec suivi pour Amazon Prime dans les zones GOFO 48 h, sans modifier transporteurs ni étiquettes existantes."
+  "baseCommit": "0e1dd8b9f0a084b195b053bb3f2b8306aa2d51c4",
+  "reason": "Relancer la publication du message d’étiquette YT avec suivi pour Amazon Prime après résolution du blocage de facturation GitHub."
 }
