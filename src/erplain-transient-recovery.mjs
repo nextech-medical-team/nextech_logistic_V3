@@ -11,21 +11,29 @@ import {usesNativeBlCycle} from './native-bl-policy.mjs';
 import {randomUUID} from 'node:crypto';
 import {recoverCompletedTemuResumeHolds} from './transient-resume-hold.mjs';
 
+const linkedOrderFields='id status update_stock shipping_orders(first:100){data{id label status update_stock} paginatorInfo{hasMorePages}}';
+const linkedOrderQuery='query V3TransientBL($id:ID!){Order(id:$id){'+linkedOrderFields+'}}';
+
 export async function recordTransientFailure(db,o,message,error){
  const old=o.erp_live?.transientRecovery||{};
  // A refresh's uncertain-BC guard reports no new provider outcome. Keep the
  // pending transient cause so recovery can search the immutable identity first.
  const bcGuard=message===legacyBcCreationMessage&&o.erp_live?.phase==='creating_bc'&&!o.erp_live?.bc?.id&&!o.erp_live?.bl?.id&&transientErpError(old.lastError);
  const readRateLimited=bcGuard?old.readRateLimited===true:error?.httpStatus===429&&error?.erplainReadOnly===true;
+ // A failed admission or an explicit whole-request rejection proves that
+ // this call made no changes. The existing reconciliation still runs first.
+ const writeQuotaWait=bcGuard?old.writeQuotaWait===true:error?.httpStatus===429&&!readRateLimited&&
+  (error?.erplainRequestNotSent===true||error?.confirmedRateLimitRejection===true)&&/Erplain HTTP 429\b/.test(message);
  const state={...old,originalError:old.originalError||message,lastError:bcGuard?old.lastError:transientErpError(message)?message:customerGuard(o,message)?customerRecoveryError(o,message):null,lastFailureAt:bcGuard?old.lastFailureAt:new Date().toISOString(),readRateLimited,
   requestNotSent:bcGuard?old.requestNotSent===true:error?.erplainRequestNotSent===true,providerRateLimited:bcGuard?old.providerRateLimited===true:error?.httpStatus===429&&(error?.erplainRequestNotSent!==true||error?.erplainProviderRateLimited===true),
-  nextReadCheckAt:bcGuard?old.nextReadCheckAt||null:customerGuard(o,message)&&old.nextReadCheckAt?old.nextReadCheckAt:readRateLimited||canRetryCustomerCreation(o,erplainCustomerInput(o).customer_number)?quotaReadRetryAt(error):null};
+ nextReadCheckAt:bcGuard?old.nextReadCheckAt||null:customerGuard(o,message)&&old.nextReadCheckAt?old.nextReadCheckAt:readRateLimited||writeQuotaWait||canRetryCustomerCreation(o,erplainCustomerInput(o).customer_number)?quotaReadRetryAt(error):null};
+ if(writeQuotaWait)state.writeQuotaWait=true;else delete state.writeQuotaWait;
  await db.query("UPDATE orders SET erp_live=jsonb_set(erp_live,'{transientRecovery}',$2::jsonb) WHERE id=$1",[o.id,JSON.stringify(state)]);
  o.erp_live.transientRecovery=state;
  if(!state.lastError)return message;
  // Preserve the dedicated stock claim/reconciliation protocol and its diagnostic.
  if(['creating_stock','creating_customer'].includes(o.erp_live.phase))return message;
- if(state.readRateLimited)return cancellationBlock(o)||quotaWaitingMessage;
+ if(state.readRateLimited||state.writeQuotaWait)return cancellationBlock(o)||quotaWaitingMessage;
  return cancellationBlock(o)||((Number(state.attempts||0)>=3)?'Incident temporaire Erplain persistant après 3 reprises : contrôle nécessaire':'Incident temporaire Erplain : rapprochement et reprise automatique en attente ('+Number(state.attempts||0)+'/3)');
 }
 
@@ -51,16 +59,40 @@ export async function resumeTransientErplain(db,api){
 
    AND NOT coalesce(o.issue,'') ~* 'commande annulée'
    AND coalesce(o.erp_live->'bc'->>'status','') NOT IN ('cancelled','closed') AND coalesce(o.erp_live->'bl'->>'status','') NOT IN ('cancelled','closed')
-   AND (coalesce(o.erp_live->'transientRecovery'->>'attempts','0') IN ('0','1','2') OR o.erp_live->'transientRecovery'->>'readRateLimited'='true' OR (o.erp_live->>'phase'='creating_customer' AND o.erp_live->'customerCreationAttempt'->>'outcome'='rejected_without_write'))
+   AND (coalesce(o.erp_live->'transientRecovery'->>'attempts','0') IN ('0','1','2') OR o.erp_live->'transientRecovery'->>'readRateLimited'='true' OR o.erp_live->'transientRecovery'->>'writeQuotaWait'='true' OR (o.erp_live->>'phase'='creating_customer' AND o.erp_live->'customerCreationAttempt'->>'outcome'='rejected_without_write'))
    AND (o.erp_live->'transientRecovery'->>'nextReadCheckAt' IS NULL OR o.erp_live->'transientRecovery'->>'nextReadCheckAt'<=to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
    AND (o.erp_live->>'phase' IN ('creating_customer','customer_created','creating_bc','bc_created','creating_bl','publishing_bl','bl_created','bl_ready','finalizing_bl') OR (o.erp_live->>'phase' IS NULL AND o.erp_live->'customer'->>'id' IS NULL AND o.erp_live->'bc'->>'id' IS NULL AND o.erp_live->'bl'->>'id' IS NULL))
    AND ((o.erp_live->>'phase'='creating_bc' AND o.erp_live->'customer'->>'id' IS NOT NULL) OR (o.erp_live->>'phase'<>'creating_bc' AND o.erp_live->'bc'->>'id' IS NOT NULL) OR o.erp_live->>'phase' IS NULL OR (o.erp_live->>'phase'='customer_created' AND o.erp_live->'customer'->>'id' IS NOT NULL AND o.erp_live->'bc'->>'id' IS NULL AND o.erp_live->'bl'->>'id' IS NULL) OR (o.erp_live->>'phase'='creating_customer' AND o.erp_live->'customer'->>'id' IS NULL AND o.erp_live->'bc'->>'id' IS NULL AND o.erp_live->'bl'->>'id' IS NULL))
-   AND e.updated_at<=now()-CASE WHEN o.erp_live->'transientRecovery'->>'readRateLimited'='true' THEN interval '0 seconds' ELSE CASE coalesce(o.erp_live->'transientRecovery'->>'attempts','0') WHEN '0' THEN interval '30 seconds' WHEN '1' THEN interval '2 minutes' ELSE interval '5 minutes' END END
+   AND e.updated_at<=now()-CASE WHEN o.erp_live->'transientRecovery'->>'readRateLimited'='true' OR o.erp_live->'transientRecovery'->>'writeQuotaWait'='true' THEN interval '0 seconds' ELSE CASE coalesce(o.erp_live->'transientRecovery'->>'attempts','0') WHEN '0' THEN interval '30 seconds' WHEN '1' THEN interval '2 minutes' ELSE interval '5 minutes' END END
    AND NOT EXISTS(SELECT 1 FROM resolution_jobs r WHERE r.order_id=o.id AND r.status IN ('queued','running','waiting'))
    AND NOT EXISTS(SELECT 1 FROM correction_jobs c WHERE c.order_id=o.id AND c.status IN ('queued','applying','checking','waiting'))
    ORDER BY o.resolution_pending_resume ASC,o.archived ASC,o.partial_mode ASC,e.updated_at,o.id LIMIT 10`,[legacyBcCreationMessage])).rows;
   let resumed=0,identityRead;
-  for(const o of rows){
+  const due=rows.filter(o=>retryDecision(o,customerRecoveryError(o,o.erp_live?.transientRecovery?.lastError||o.error),o.retry_updated));
+  const linkedIds=[...new Set(due.filter(o=>!['creating_customer','customer_created','creating_bc'].includes(o.erp_live?.phase))
+   .map(o=>String(o.erp_live?.bc?.id||'')).filter(id=>/^\d+$/.test(id)))];
+  const groupedReads=new Map();
+  async function readLinkedOrder(reader,id,assertCurrentOrder){
+   const index=linkedIds.indexOf(id);
+   const start=index-index%5;
+   const group=index<0?[]:linkedIds.slice(start,start+5);
+   if(group.length<2)return reader.request(linkedOrderQuery,{id});
+   if(!groupedReads.has(start)){
+    const declarations=group.map((id,i)=>'$bc'+i+':ID!').join(',');
+    const fields=group.map((id,i)=>'bc'+i+':Order(id:$bc'+i+'){'+linkedOrderFields+'}').join(' ');
+    groupedReads.set(start,reader.request('query V3TransientOrders('+declarations+'){'+fields+'}',Object.fromEntries(group.map((id,i)=>['bc'+i,id]))));
+   }else await assertCurrentOrder();
+   let result;
+   try{result=await groupedReads.get(start);}
+   catch(error){
+    if(error?.httpStatus===429)throw error;
+    return reader.request(linkedOrderQuery,{id});
+   }
+   const alias='bc'+(index-start);
+   if(!Object.hasOwn(result||{},alias))return reader.request(linkedOrderQuery,{id});
+   return {Order:result[alias]};
+  }
+  for(const o of due){
    const raw=customerRecoveryError(o,o.erp_live?.transientRecovery?.lastError||o.error);
    if(cancellationBlock(o))continue;
    if(!retryDecision(o,raw,o.retry_updated))continue;
@@ -69,13 +101,16 @@ export async function resumeTransientErplain(db,api){
    const recoveryId=randomUUID();
    try{
     // No writes in this preflight. A lost BC response is reconciled by its immutable V3 identity.
-    const reader={request:async(q,v)=>{
-     if(!/^query\s/.test(q))throw Error('Rapprochement ERP : lecture seule obligatoire');
+    const assertCurrentOrder=async()=>{
      const freshRead=(await db.query(`SELECT o.* FROM orders o JOIN erp_live_jobs e ON e.order_id=o.id
       WHERE o.id=$1 AND e.status='review' AND e.updated_at::text=$2
       AND NOT EXISTS(SELECT 1 FROM resolution_jobs r WHERE r.order_id=o.id AND r.status IN ('queued','running','waiting'))
       AND NOT EXISTS(SELECT 1 FROM correction_jobs c WHERE c.order_id=o.id AND c.status IN ('queued','applying','checking','waiting'))`,[o.id,o.retry_version])).rows[0];
      if(!freshRead||freshRead.archived||freshRead.resolution_pending_resume||freshRead.partial_mode||cancellationBlock(freshRead)||['shipped','delivered','in_transit'].includes(freshRead.tracking_status)||JSON.stringify(freshRead.erp_live)!==JSON.stringify(o.erp_live))throw Error('Commande modifiée ou protégée : rapprochement suspendu');
+    };
+    const reader={request:async(q,v)=>{
+     if(!/^query\s/.test(q))throw Error('Rapprochement ERP : lecture seule obligatoire');
+     await assertCurrentOrder();
      const result=await api.request(q,v);
      if(result.Orders){
       if(!Array.isArray(result.Orders.data)||result.Orders.paginatorInfo?.hasMorePages!==false)throw Error('BC : recherche incomplète');
@@ -104,7 +139,10 @@ export async function resumeTransientErplain(db,api){
      if(found){state.bc={id:found.id,label:found.label,status:found.status};state.phase='bc_created';}
      else state.phase='customer_created';
     }else{
-     const result=await reader.request('query V3TransientBL($id:ID!){Order(id:$id){id status update_stock shipping_orders(first:100){data{id label status update_stock} paginatorInfo{hasMorePages}}}}',{id:String(state.bc.id)});
+     const id=String(state.bc.id);
+     // Keep the per-order freshness check even if this document was part of
+     // an earlier grouped response. No locks are held across Erplain reads.
+     const result=await readLinkedOrder(reader,id,assertCurrentOrder);
      const bc=result.Order,list=bc?.shipping_orders;
      if(!bc){
       const found=await recoverOrder(reader,o,{db});
@@ -132,6 +170,7 @@ export async function resumeTransientErplain(db,api){
    }catch(e){
     state.transientRecovery.lastError=transientErpError(e.message)?e.message:null;
     state.transientRecovery.readRateLimited=e.httpStatus===429&&e.erplainReadOnly===true;
+    if(!state.transientRecovery.readRateLimited)delete state.transientRecovery.writeQuotaWait;
     state.transientRecovery.nextReadCheckAt=state.transientRecovery.readRateLimited?quotaReadRetryAt(e):null;
     state.transientRecovery.requestNotSent=e.erplainRequestNotSent===true;
     state.transientRecovery.providerRateLimited=e.httpStatus===429&&(e.erplainRequestNotSent!==true||e.erplainProviderRateLimited===true);
@@ -144,7 +183,13 @@ export async function resumeTransientErplain(db,api){
     state.transientRecovery.outcome=state.transientRecovery.actionRequired?'review_required':'waiting';
     failure=state.transientRecovery.readRateLimited?quotaWaitingMessage:transientErpError(e.message)?'Lecture Erplain temporairement indisponible : rapprochement '+recovery.attempts+'/3':e.message;
    }
-   if(!failure)Object.assign(state.transientRecovery,{outcome:'reconciled',actionRequired:false,nextReadCheckAt:null});
+   if(!failure){
+    if(recovery.writeQuotaWait===true){
+     state.transientRecovery.attempts=Number(o.erp_live.transientRecovery?.attempts||0);
+     delete state.transientRecovery.writeQuotaWait;
+    }
+    Object.assign(state.transientRecovery,{outcome:'reconciled',actionRequired:false,nextReadCheckAt:null});
+   }
    const committed=await db.transaction(async tx=>{
     const fresh=(await tx.query(`SELECT o.*,e.error,e.updated_at retry_updated FROM orders o JOIN erp_live_jobs e ON e.order_id=o.id
      WHERE o.id=$1 AND e.status='review' AND e.updated_at::text=$2 AND o.erp_live=$3::jsonb

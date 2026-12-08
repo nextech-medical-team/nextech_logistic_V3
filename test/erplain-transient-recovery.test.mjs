@@ -100,7 +100,42 @@ test('database recovery reconciles drafts and customers using reads only',async(
   const deferred=await check(draft,limited,{resumed:false,error:/automatique programmée/});
   assert.equal(deferred.state.transientRecovery.attempts,0);
   assert.ok(Date.parse(deferred.state.transientRecovery.nextReadCheckAt)>Date.now());
+  const quotaDraft={...draft,transientRecovery:{attempts:3,lastError:'Erplain HTTP 429',writeQuotaWait:true,nextReadCheckAt:old}};
+  const deferredWrite=await check(quotaDraft,limited,{resumed:false,error:/automatique programmée/});
+  assert.equal(deferredWrite.state.transientRecovery.writeQuotaWait,true);
+  assert.equal(deferredWrite.state.transientRecovery.attempts,3);
+  const resumed=await check(quotaDraft,response,{jobError:'Accès Erplain en attente · reprise automatique programmée'});
+  assert.equal(resumed.state.transientRecovery.attempts,3);
+  assert.equal(resumed.state.transientRecovery.writeQuotaWait,undefined);
+  const ambiguous=await check(quotaDraft,{Order:{...response.Order,id:'99'}},{resumed:false,error:/rapprochement/});
+  assert.equal(ambiguous.state.transientRecovery.writeQuotaWait,undefined);
+  await engine.exec('TRUNCATE orders,erp_live_jobs');
+  for(const id of ['12','13']){
+   await db.query("INSERT INTO orders(id,reference,channel,erp_live) VALUES($1,$1,'temu',$2)",[id,JSON.stringify({...draft,bc:{...draft.bc,id}})]);
+   await db.query("INSERT INTO erp_live_jobs VALUES($1,'review','Erplain HTTP 429',$2)",[id,old]);
+  }
+  const groupedCalls=[];
+  assert.equal(await resumeTransientErplain(db,{request:async(q,v)=>{
+   groupedCalls.push(q);
+   assert.match(q,/^query V3TransientOrders/);
+   assert.deepEqual(v,{bc0:'12',bc1:'13'});
+   return {bc0:response.Order,bc1:{...response.Order,id:'13'}};
+  }}),2);
+  assert.equal(groupedCalls.length,1);
  }finally{await engine.close();}
+});
+
+test('only a proven unsent or rejected write enters quota wait after three recoveries',async()=>{
+ for(const proof of [{erplainRequestNotSent:true},{confirmedRateLimitRejection:true},{confirmedRateLimitRejection:false},{}]){
+  const o=order({phase:'bc_created',bc:{id:'12',status:'active'},transientRecovery:{attempts:3}});
+  const error=Object.assign(Error('Erplain HTTP 429'),{httpStatus:429,erplainReadOnly:false,retryAfter:45,...proof});
+  const result=await recordTransientFailure({query:async()=>{}},o,error.message,error);
+  const deferred=proof.erplainRequestNotSent===true||proof.confirmedRateLimitRejection===true;
+  assert.match(result,deferred?/automatique programmée/:/contrôle nécessaire/);
+  assert.equal(o.erp_live.transientRecovery.writeQuotaWait===true,deferred);
+  assert.equal(retryDecision(o,error.message,old),false);
+  assert.equal(retryDecision(o,error.message,old,Date.now()+46000),deferred);
+ }
 });
 
  test('only explicit whole-request rate-limit rejection releases customer creation',async()=>{

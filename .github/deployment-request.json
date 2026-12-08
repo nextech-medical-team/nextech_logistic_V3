@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "bc79323a075de70194ca4e6cce916ae8680a713f",
-  "reason": "Espacer les appels Erplain et ajouter une période de 30 jours pour les commandes terminées."
+  "baseCommit": "1879a474320f004977b5c0aedde55e548a793c04",
+  "reason": "Attendre la réouverture du quota Erplain après un refus sans écriture confirmé et regrouper les lectures BC/BL de reprise."
 }
