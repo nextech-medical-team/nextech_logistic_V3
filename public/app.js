@@ -285,7 +285,11 @@ $('logout').onclick=async()=>{await api('/api/logout',{});location.reload();};
 
 $('reload').onclick=()=>show('orders');let debounce;
 
-for(const id of ['search','channel','status'])$(id).addEventListener(id==='search'?'input':'change',()=>{clearTimeout(debounce);debounce=setTimeout(()=>{page=1;selected.clear();show('orders');},250);});
+$('search').addEventListener('input',()=>{clearTimeout(debounce);debounce=setTimeout(()=>{
+ if(currentView!=='orders')return;
+ page=1;selected.clear();orders().catch(error=>flash(error,true));
+},250);});
+for(const id of ['channel','status'])$(id).addEventListener('change',()=>{clearTimeout(debounce);debounce=setTimeout(()=>{page=1;selected.clear();show('orders');},250);});
 
 $('mapping-search').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(()=>{mappingPage=1;mappings().catch(e=>flash(e,true));},250);};
 

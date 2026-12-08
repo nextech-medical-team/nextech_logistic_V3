@@ -5,6 +5,14 @@ import {awaitingPurchaseSql,currentReasonSql,currentReasonEmptySql} from './curr
 import {partiallyAllocatedSql} from './partial-allocation.mjs';
 import {searchTerms} from './group-search.mjs';
 import {managerSql,managerChannelSql} from './account-manager.mjs';
+const bcLookupLabel="upper(erp_live->'bc'->>'label')";
+const blLookupLabel="upper(erp_live->'bl'->>'label')";
+const partialLookupLabel="upper(bl->>'label')";
+export async function initializeOrderLookup(db){
+ await db.exec(`CREATE INDEX IF NOT EXISTS orders_lookup_bc_idx ON orders ((${bcLookupLabel}));
+ CREATE INDEX IF NOT EXISTS orders_lookup_bl_idx ON orders ((${blLookupLabel}));
+ CREATE INDEX IF NOT EXISTS partial_lookup_bl_idx ON partial_deliveries ((${partialLookupLabel}));`);
+}
 // Sort by the source date displayed in the order table, never by import time.
 // Use a calendar-day key: ISO and French imports can coexist without unsafe casts.
 export const orderDateSql=`CASE
@@ -30,8 +38,8 @@ export function orderQuery(params,orderIds=null){
   parts.push("(received_at IS NULL OR received_at>=now()-interval '30 days' OR NOT coalesce(tracking_status='delivered' AND invoice_status='paid' AND NOT partial_mode,false))");
  }
  if(/^(?:#?\d{5,}|C\d{6,}|SHO\d{8})$/i.test(lookup)){
- args.push(lookup);const key='$'+args.length;
- parts[0]="(archived=false OR (archived=true AND (source_reference="+key+" OR reference="+key+" OR split_part(reference,' / import annulé',1)="+key+" OR erp_live->'bc'->>'label'="+key+" OR erp_live->'bl'->>'label'="+key+")))";
+ args.push(lookup.toUpperCase());const key='$'+args.length;
+ parts[0]="(archived=false OR (archived=true AND (source_reference="+key+" OR reference="+key+" OR split_part(reference,' / import annulé',1)="+key+" OR "+bcLookupLabel+"="+key+" OR "+blLookupLabel+"="+key+")))";
  }
 
  if(terms.length){
@@ -40,8 +48,10 @@ export function orderQuery(params,orderIds=null){
   const p='$'+args.length+'::text[]';
   const fields=["reference","source_reference","recipient","erp_live->'bc'->>'label'","erp_live->'bc'->>'id'","erp_live->'bl'->>'label'","erp_live->'bl'->>'id'","source_payload->>'externalreference'","source_payload->>'external_reference'","source_payload->>'externalReference'","erp_live->'bc'->>'external_reference'"];
   const clauses=fields.map(field=>field+' ILIKE ANY('+p+')');
-  clauses.push("EXISTS (SELECT 1 FROM partial_deliveries search_delivery WHERE search_delivery.order_id=orders.id AND (search_delivery.bl->>'label' ILIKE ANY("+p+") OR search_delivery.bl->>'id' ILIKE ANY("+p+")))");
-  clauses.push("EXISTS (SELECT 1 FROM lines search_line LEFT JOIN mappings search_mapping ON search_mapping.channel=orders.channel AND search_mapping.source_sku=search_line.source_sku WHERE search_line.order_id=orders.id AND (search_line.source_sku ILIKE ANY("+p+") OR coalesce(search_line.target_sku,search_mapping.target_sku) ILIKE ANY("+p+")))");
+  clauses.push("orders.id IN (SELECT search_delivery.order_id FROM partial_deliveries search_delivery WHERE search_delivery.bl->>'label' ILIKE ANY("+p+") OR search_delivery.bl->>'id' ILIKE ANY("+p+"))");
+  // Resolve matching lines as a set so PostgreSQL can hash their order IDs
+  // instead of looking up lines and mappings separately for every order.
+  clauses.push("orders.id IN (SELECT search_line.order_id FROM lines search_line JOIN orders search_owner ON search_owner.id=search_line.order_id LEFT JOIN mappings search_mapping ON search_mapping.channel=search_owner.channel AND search_mapping.source_sku=search_line.source_sku WHERE search_line.source_sku ILIKE ANY("+p+") OR coalesce(search_line.target_sku,search_mapping.target_sku) ILIKE ANY("+p+"))");
   // A numeric identifier can itself contain spaces. Prefer its whole exact match
   // when present; otherwise retain the existing grouped-reference search.
   if(/^\d+(?:[ \u00a0]+\d+)+$/.test(lookup)){
@@ -55,6 +65,12 @@ export function orderQuery(params,orderIds=null){
    args.push(lookup.toUpperCase());const exactParam='$'+args.length;
    const exactFor=alias=>'('+alias+'.reference='+exactParam+' OR '+alias+'.source_reference='+exactParam+')';
    parts.push('(CASE WHEN EXISTS (SELECT 1 FROM orders exact_order WHERE exact_order.archived=false AND '+exactFor('exact_order')+') THEN '+exactFor('orders')+' ELSE ('+clauses.join(' OR ')+') END)');
+  }else if(/^(?:#\d{5,}|C\d{6,}|SHO\d{8})$/i.test(lookup)){
+   args.push(lookup.toUpperCase());const key='$'+args.length;
+   let matches='SELECT id FROM orders WHERE reference='+key+' OR source_reference='+key;
+   if(/^C/i.test(lookup))matches+=' OR '+bcLookupLabel+'='+key;
+   if(/^SHO/i.test(lookup))matches+=' OR '+blLookupLabel+'='+key+' UNION SELECT order_id FROM partial_deliveries JOIN orders ON orders.id=partial_deliveries.order_id AND orders.archived=false WHERE '+partialLookupLabel+'='+key;
+   parts.push('(CASE WHEN EXISTS ('+matches+') THEN orders.id IN ('+matches+') ELSE ('+clauses.join(' OR ')+') END)');
   }else parts.push('('+clauses.join(' OR ')+')');
  }
 

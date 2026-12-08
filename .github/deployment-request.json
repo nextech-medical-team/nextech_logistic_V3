@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "ed583dea56d79280195363121cae5a698a5d9a86",
-  "reason": "Permettre la vérification d’un SKU Erplain candidat dans le formulaire de mapping avant son enregistrement."
+  "baseCommit": "94fb19611b49921e01c53df0b91a96b1a664f17b",
+  "reason": "Accélérer les recherches par référence, BC, BL et SKU dans la liste des commandes V3."
 }

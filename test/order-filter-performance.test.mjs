@@ -12,7 +12,7 @@ import {selectProblemOrders} from '../src/problem-typology.mjs';
 import {currentProblemClassifier} from '../src/problem-typology-reader.mjs';
 import {orderReadTransaction} from '../src/order-read-transaction.mjs';
 import {orderSummaryCache} from '../src/order-summary-cache.mjs';
-import {orderQuery} from '../src/order-query.mjs';
+import {initializeOrderLookup,orderQuery} from '../src/order-query.mjs';
 
 test('order reads commit before returning, scope JIT to a read-only snapshot and release pooled clients on failure',async()=>{
  for(const failure of [null,'read','commit']){
@@ -48,13 +48,25 @@ test('complete marketplace references prefer order identity and retain the docum
    ('temu','temu',$2,$2,'TEMU','{}'),
    ('other','amazon','Some other reference',null,$1,'{}')`,[amazon,temu]);
   await db.query(`INSERT INTO lines(id,order_id,source_line,source_sku,quantity) VALUES ('line','other','1',$1,1)`,[fallback]);
+  await db.exec(`INSERT INTO lines(id,order_id,source_line,source_sku,target_sku,quantity) VALUES
+   ('amazon-sku','amazon','1','SHARED-SKU',null,1),
+   ('temu-sku','temu','1','SHARED-SKU',null,1),
+   ('linked-sku','linked','1','SHARED-SKU','ORDER-SKU',1);
+   INSERT INTO mappings(channel,source_sku,target_sku,source_qty,target_qty) VALUES ('amazon','SHARED-SKU','CATALOG-SKU',1,1);`);
+  await initializeOrderLookup(db);
   await db.query("INSERT INTO partial_deliveries VALUES ('other',jsonb_build_object('label',$1::text))",['SHO00000001']);
+  await db.exec(`UPDATE orders SET reference='#13346',erp_live='{"bc":{"label":"C002128245"}}' WHERE id='linked';`);
   const search=async value=>{const q=orderQuery(new URLSearchParams({search:value}));return (await db.query('SELECT id FROM orders '+q.where+' ORDER BY id',q.args)).rows.map(o=>o.id);};
   assert.deepEqual(await search(amazon),['amazon','linked']);
   assert.deepEqual(await search(temu.toLowerCase()),['temu']);
   assert.deepEqual(await search(fallback),['other']);
   assert.deepEqual(await search('SHO00000001'),['other']);
+  assert.deepEqual(await search('#13346'),['linked']);
+  assert.deepEqual(await search('c002128245'),['linked']);
   assert.deepEqual(await search('404-1111111'),['amazon','linked','other']);
+  assert.deepEqual(await search('CATALOG-SKU'),['amazon']);
+  assert.deepEqual(await search('ORDER-SKU'),['linked']);
+  assert.deepEqual(await search('SHARED-SKU'),['amazon','linked','temu']);
  }finally{await db.close();}
 });
 

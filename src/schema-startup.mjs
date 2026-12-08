@@ -3,7 +3,9 @@ import {installCarrierQuotaColumns,recoverLegacyCarrierQuota} from './carrier-er
 import {initializeOperations} from './runtime.mjs';
 import {installEventTriggers} from './live-events.mjs';
 import {initializeNegativeStocks} from './negative-stocks.mjs';
+import {initializeOrderLookup} from './order-query.mjs';
 const version='application-20261005-robustness-5';
+const orderLookupVersion='order-lookup-indexes-20261208-1';
 const carrierBlRequestVersion='carrier-manual-bl-request-20261013-1';
 export async function initializeAppSchema(db,initializers,{background=false}={}){
  await db.withLocks(['schema'],async()=>{
@@ -40,6 +42,16 @@ export async function initializeAppSchema(db,initializers,{background=false}={})
   }
   if(!(await db.query('SELECT version FROM schema_migrations WHERE version=$1',['negative-stock-history-20261016-1'])).rows.length){
    await db.transaction(async tx=>{await initializeNegativeStocks(tx);await tx.query('INSERT INTO schema_migrations(version) VALUES($1)',['negative-stock-history-20261016-1']);});
+  }
+  if(!(await db.query('SELECT version FROM schema_migrations WHERE version=$1',[orderLookupVersion])).rows.length){
+   await db.transaction(async tx=>{
+    const {rows:[{orders_ready,partials_ready}]}=await tx.query(`SELECT
+     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('orders') AND attname='erp_live' AND NOT attisdropped) AS orders_ready,
+     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('partial_deliveries') AND attname='bl' AND NOT attisdropped) AS partials_ready`);
+    if(!orders_ready||!partials_ready)return;
+    await initializeOrderLookup(tx);
+    await tx.query('INSERT INTO schema_migrations(version) VALUES($1)',[orderLookupVersion]);
+   });
   }
  });
  if(background){await recoverInterruptedJobs(db);await recoverLegacyCarrierQuota(db);}
