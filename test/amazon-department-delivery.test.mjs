@@ -22,11 +22,11 @@ test('Amazon threshold and department exclusion select GLS without affecting oth
  assert.equal(configuredRoute('amazon',2,config(),'BE','75001').carrier,'gls');
  assert.equal(chosenRoute(order(''),2,config()).carrier,'gofo');
 });
-test('new Amazon Standard and Prime imports outside GOFO 48-hour departments use their requested carrier',()=>{
+test('new Amazon Standard imports outside 48-hour departments keep weight routing while Prime remains GLS',()=>{
  const fresh={received_at:'2026-12-05T08:00:00Z'};
  const standard={...order('31000'),...fresh,source_payload:{}};
- assert.equal(chosenRoute(standard,8,config()).carrier,'gofo');
- assert.match(amazonShippingInstruction(standard,config()).message,/GOFO sans suivi/);
+ assert.equal(chosenRoute(standard,8,config()).carrier,'gls');
+ assert.equal(amazonShippingInstruction(standard,config()),null);
  const prime={...order('31000'),...fresh,source_payload:{isPrime:true}};
  assert.equal(chosenRoute(prime,1,config()).carrier,'gls');
  assert.match(amazonShippingInstruction(prime,config()).message,/GLS avec suivi/);

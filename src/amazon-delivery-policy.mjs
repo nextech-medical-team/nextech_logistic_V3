@@ -1,5 +1,6 @@
 const clean=value=>String(value??'').trim().toUpperCase();
 const departments=new Set([...Array.from({length:95},(_,i)=>String(i+1).padStart(2,'0')).filter(d=>d!=='20'),'2A','2B','971','972','973','974','975','976','977','978','984','986','987','988']);
+const amazon48hDepartments=new Set(['35','76','91','10','51','74','77','13','17','22','28','37','38','41','44','56','59','60','62','78','79','89','92','93','94','95']);
 export function departmentCode(value){const s=clean(value);return departments.has(s)?s:null;}
 export function departmentFromPostal(value,country='FR'){
  if(clean(country)!=='FR')return null;
@@ -64,16 +65,15 @@ export function amazonGofo48HourZone(order,config){
  if(order?.channel!=='amazon')return false;
  const destination=amazonDestination(order),department=departmentFromPostal(destination.postal,destination.country);
  if(!department)return false;
+ if(amazon48hDepartments.has(department))return true;
  const originPostal=config.amazonDeliveryOrigins?.gofo||'';
  return (config.amazonDeliveryRules||[]).some(rule=>rule.carrier==='gofo'&&rule.originPostal===originPostal&&rule.department===department&&Number(rule.workDays)===2);
 }
 export function amazonShippingInstruction(order,config){
  if(order?.channel!=='amazon'||!isNewAmazonImport(order)||isAmazonBusiness(order)||isAmazonPriority(order))return null;
  const destination=amazonDestination(order);
- if(!departmentFromPostal(destination.postal,destination.country)||amazonGofo48HourZone(order,config))return null;
- return isAmazonPrime(order)
-  ?{carrier:'gls',message:'Amazon Prime · étiquette GLS avec suivi (GLS uniquement)'}
-  :{carrier:'gofo',message:'Amazon Standard · étiquette GOFO sans suivi'};
+ if(!departmentFromPostal(destination.postal,destination.country)||amazonGofo48HourZone(order,config)||!isAmazonPrime(order))return null;
+ return {carrier:'gls',message:'Amazon Prime · étiquette GLS avec suivi (GLS uniquement)'};
 }
 // Display guidance only: this message does not participate in carrier selection.
 export function amazonShippingLabelMessage(order,config){
@@ -82,7 +82,7 @@ export function amazonShippingLabelMessage(order,config){
  if(order?.channel==='amazon'&&isNewAmazonImport(order)&&!isAmazonPriority(order)&&amazonGofo48HourZone(order,config)){
   if(isAmazonPrime(order))return 'Amazon Prime · étiquette YT + suivi';
   if(isAmazonBusiness(order))return 'Amazon Business · étiquette GOFO avec suivi';
-  if(!isAmazonPrime(order))return 'Amazon Standard · étiquette GOFO avec suivi';
+  return 'Amazon Standard · livraison confirmée · self delivery';
  }
  return null;
 }
