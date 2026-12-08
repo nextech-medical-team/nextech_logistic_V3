@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "bbc8e17",
+  "baseCommit": "3ebe3ee70b8a4e04cc68848a2ab7980bbf350588",
   "reason": "Autoriser la reprise GLS manuelle après un refus GOFO explicite de ville ou code postal, sans suivi créé."
 }
