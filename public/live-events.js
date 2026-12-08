@@ -42,17 +42,26 @@ function orderRowVersions(snapshot,partial,diagnostics){
 })();
 (()=>{
  let stream,timer,active=false,pending=false,refreshing=false,nextOrdersRefresh=0;
+ const orderTopics=new Set(['orders','catalog']);
  function schedule(delay=250){if(!timer)timer=setTimeout(flush,currentView==='orders'?Math.max(delay,nextOrdersRefresh-Date.now()):delay);}
  const refresh=()=>{pending=true;schedule();};
  async function flush(){timer=null;if(refreshing)return;if(typeof user==='undefined'||!user||document.hidden)return;refreshing=true;pending=false;
   const attemptedView=currentView,attemptedVersion=orderRequestVersion,attemptedQuery=lastOrdersQuery,attemptedUser=user,attemptedFlashRevision=orderFlashRevision,attemptedRenderRevision=orderRenderAttemptRevision;
-  if(attemptedView==='orders')nextOrdersRefresh=Date.now()+3000;
+  if(attemptedView==='orders')nextOrdersRefresh=Date.now()+8000;
   const attemptedFlash=$('flash'),attemptedText=attemptedFlash.textContent,attemptedClass=attemptedFlash.className;
   try{if(currentView==='orders'){const refreshed=await refreshOrdersQuietly();if(refreshed===true&&currentView===attemptedView&&lastOrdersQuery===attemptedQuery&&user===attemptedUser&&(orderRenderAttemptRevision===attemptedRenderRevision||orderAcceptedRenderRevision===orderRenderAttemptRevision))clearOrderRefreshFailureNotice();else pending=true;}else if(currentView==='products')await products();else if(currentView==='shipments')await shipments();else if(currentView==='stocks'&&typeof stocksView==='function')await stocksView();}
   catch(e){pending=true;const renderFailure=e&&typeof e==='object'?orderRefreshRenderErrors.get(e):null;if(attemptedView==='orders'&&currentView==='orders'&&(attemptedVersion===orderRequestVersion||(renderFailure?.version===orderRequestVersion&&renderFailure?.query===attemptedQuery))&&attemptedQuery===lastOrdersQuery&&attemptedUser===user&&attemptedFlashRevision===orderFlashRevision&&$('flash')===attemptedFlash&&attemptedFlash.textContent===attemptedText&&attemptedFlash.className===attemptedClass){flash('Actualisation momentanément indisponible : '+displayErrorMessage(e),true);const node=$('flash');orderRefreshFailureNotice={node,text:node.textContent,className:node.className};}}
   finally{refreshing=false;if(pending)schedule(1000);}
  }
- function connect(){if(typeof user==='undefined'||!user){stream?.close();stream=null;active=false;return;}if(stream)return;stream=new EventSource('/api/events');stream.addEventListener('change',refresh);stream.onopen=()=>{active=true;};stream.onerror=()=>{active=false;};}
+ function handleChange(event){
+  if(currentView==='orders'){
+   let change;
+   try{change=JSON.parse(event.data);}catch{/* Older event payloads still trigger a refresh. */}
+   if(Array.isArray(change?.topics)&&change.topics.length&&!change.refresh&&!change.topics.some(topic=>orderTopics.has(topic)))return;
+  }
+  refresh();
+ }
+ function connect(){if(typeof user==='undefined'||!user){stream?.close();stream=null;active=false;return;}if(stream)return;stream=new EventSource('/api/events');stream.addEventListener('change',handleChange);stream.onopen=()=>{active=true;};stream.onerror=()=>{active=false;};}
  setInterval(connect,2000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){connect();refresh();}});window.addEventListener('beforeunload',()=>stream?.close());window.NextechEvents={get active(){return active;}};
 })();
 

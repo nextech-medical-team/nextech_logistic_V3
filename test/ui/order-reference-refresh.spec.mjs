@@ -87,6 +87,57 @@ test('the live change event updates a highlighted reference without manual reloa
  expect(await page.evaluate(()=>window.getSelection().toString())).toBe('#12780');expect(f.writes).toEqual([]);expect(f.errors).toEqual([]);
 });
 
+test('orders render while the Erplain capacity request is pending and reuse its result',async({page})=>{
+ let release,requests=0;
+ const response=new Promise(resolve=>{release=resolve;});
+ await page.route('**/api/erplain/live-capacity',async route=>{
+  requests++;
+  await response;
+  await route.fulfill({json:{current:8000,missing:412}});
+ });
+ try{
+  const f=await fixture(page);
+  await expect.poll(()=>requests).toBe(1);
+  f.finish();
+  expect(await page.evaluate(()=>refreshOrdersQuietly())).toBe(true);
+  await expect(page.locator('a.pdf-link')).toContainText('PDF PROD');
+  expect(requests).toBe(1);
+ }finally{release();}
+ await expect(page.locator('#live-capacity')).toContainText('412');
+ await page.evaluate(()=>orders());
+ expect(requests).toBe(1);
+});
+
+test('unrelated live events skip the orders list and order events still refresh it',async({page})=>{
+ await page.addInitScript(()=>{
+  window.EventSource=class extends EventTarget{
+   constructor(){super();window.testOrderStream=this;queueMicrotask(()=>this.onopen());}
+   close(){}
+  };
+ });
+ const f=await fixture(page);
+ await expect.poll(()=>page.evaluate(()=>!!window.testOrderStream)).toBe(true);
+ const before=f.reads();
+ const emit=topics=>page.evaluate(value=>window.testOrderStream.dispatchEvent(new MessageEvent('change',{data:JSON.stringify({topics:value})})),topics);
+ await emit(['stocks','operations']);
+ await expect.poll(()=>page.evaluate(()=>backgroundOrdersBusy)).toBe(false);
+ await page.clock.install();
+ await page.clock.runFor(500);
+ expect(f.reads()).toBe(before);
+ f.finish();
+ await emit(['orders']);
+ await page.clock.runFor(500);
+ await expect(page.locator('a.pdf-link')).toContainText('PDF PROD');
+ expect(f.reads()).toBe(before+1);
+ f.change();
+ await emit(['orders']);
+ await emit(['orders']);
+ await page.clock.runFor(3000);
+ expect(f.reads()).toBe(before+1);
+ await page.clock.runFor(5000);
+ await expect.poll(()=>f.reads()).toBe(before+2);
+});
+
 for(const [channel,carrier,country] of [['amazon','gofo','FR'],['shopify','gls','BE'],['tender','gls_pharma','FR'],['samples','gls','DE']])test('reference refresh also applies to '+channel+' '+carrier+' '+country,async({page})=>{
  const f=await fixture(page,{channel,carrier,address:{country,city:'Ville test',postal:'00000'}});await selectReference(page);f.finish();
  expect(await page.evaluate(()=>refreshOrdersQuietly())).toBe(true);await expect(page.locator('a.pdf-link')).toContainText('PDF PROD');

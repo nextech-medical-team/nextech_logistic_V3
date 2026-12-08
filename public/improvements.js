@@ -59,7 +59,39 @@ function erplainCapacityView(s){
  if(missing!==null)parts.push('nouveaux BC V3 manquants : '+missing);
  return {text:parts.join(' · '),warning:current!==null&&missing!==null&&limit!==null&&current+missing>limit};
 }
-const capacity=document.createElement('p');capacity.id='live-capacity';document.querySelector('#view-orders .panel').prepend(capacity);const oldOrders=orders;orders=async function(){await oldOrders();let view;try{view=erplainCapacityView(orderRenderData.capacity);}catch{view=erplainCapacityView(null);}capacity.textContent=view.text;capacity.classList.toggle('capacity-warning',view.warning);};
+const capacity=document.createElement('p');
+capacity.id='live-capacity';
+document.querySelector('#view-orders .panel').prepend(capacity);
+let capacityLoading=false,nextCapacityRefresh=0,capacityUser;
+const renderCapacity=data=>{
+ const view=erplainCapacityView(data);
+ capacity.textContent=view.text;
+ capacity.classList.toggle('capacity-warning',view.warning);
+};
+const refreshOrderCapacity=async()=>{
+ if(capacityUser!==user){
+  capacityUser=user;
+  nextCapacityRefresh=0;
+  renderCapacity(null);
+ }
+ if(!user||capacityLoading||Date.now()<nextCapacityRefresh)return;
+ const owner=user;
+ capacityLoading=true;
+ try{
+  const result=await api('/api/erplain/live-capacity',undefined,{timeoutMs:10000});
+  if(user===owner){renderCapacity(result);nextCapacityRefresh=Date.now()+30000;}
+ }catch{
+  if(user===owner)nextCapacityRefresh=Date.now()+10000;
+ }finally{
+  capacityLoading=false;
+  if(user!==owner&&currentView==='orders'&&user)void refreshOrderCapacity();
+ }
+};
+const oldOrders=orders;
+orders=async function(){
+ if(currentView==='orders')void refreshOrderCapacity();
+ return oldOrders();
+};
 // One operational tab: the command and all of its deliveries stay together.
 for(const button of [...sidebar.querySelectorAll('[data-channel],[data-carrier],[data-view="temu"]')])button.remove();
 containers.get('shipping')?.remove();
