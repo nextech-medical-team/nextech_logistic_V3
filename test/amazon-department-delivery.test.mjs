@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {departmentFromPostal,validateAmazonDelivery,amazonDeliveryEstimate,amazonShippingInstruction} from '../src/amazon-delivery-policy.mjs';
+import {departmentFromPostal,validateAmazonDelivery,amazonDeliveryEstimate,amazonShippingInstruction,amazonShippingLabelMessage} from '../src/amazon-delivery-policy.mjs';
 import {chosenRoute,configuredRoute,defaultRouting,validateRouting,loadRouting} from '../src/routing.mjs';
 
 const policy={gofoExcludedDepartments:['75','2B','971'],amazonDeliveryOrigins:{gofo:'02100',gls:'77540'},amazonDeliveryRules:[{carrier:'gofo',originPostal:'02100',department:'13',workDays:1},{carrier:'gofo',originPostal:'02100',department:'91',workDays:2},{carrier:'gls',originPostal:'77540',department:'75',workDays:2}]};
@@ -27,6 +27,11 @@ test('new Amazon Standard imports outside 48-hour departments keep weight routin
  const standard={...order('31000'),...fresh,source_payload:{}};
  assert.equal(chosenRoute(standard,8,config()).carrier,'gls');
  assert.equal(amazonShippingInstruction(standard,config()),null);
+ assert.equal(amazonShippingLabelMessage(standard,config()),null);
+ const selfDelivery={...order('35000'),...fresh,source_payload:{}};
+ assert.equal(amazonShippingLabelMessage(selfDelivery,config()),'Amazon Standard · livraison confirmée · self delivery');
+ const dynamicallyConfiguredOnly={...order('13001'),...fresh,source_payload:{}};
+ assert.equal(amazonShippingLabelMessage(dynamicallyConfiguredOnly,config()),null);
  const prime={...order('31000'),...fresh,source_payload:{isPrime:true}};
  assert.equal(chosenRoute(prime,1,config()).carrier,'gls');
  assert.match(amazonShippingInstruction(prime,config()).message,/GLS avec suivi/);

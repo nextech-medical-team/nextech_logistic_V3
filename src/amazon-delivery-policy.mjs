@@ -79,10 +79,13 @@ export function amazonShippingInstruction(order,config){
 export function amazonShippingLabelMessage(order,config){
  const instruction=amazonShippingInstruction(order,config);
  if(instruction)return instruction.message;
+ const destination=amazonDestination(order),department=departmentFromPostal(destination.postal,destination.country);
+ if(order?.channel==='amazon'&&isNewAmazonImport(order)&&!isAmazonPriority(order)&&!isAmazonBusiness(order)&&!isAmazonPrime(order)&&amazon48hDepartments.has(department)){
+  return 'Amazon Standard · livraison confirmée · self delivery';
+ }
  if(order?.channel==='amazon'&&isNewAmazonImport(order)&&!isAmazonPriority(order)&&amazonGofo48HourZone(order,config)){
   if(isAmazonPrime(order))return 'Amazon Prime · étiquette YT + suivi';
   if(isAmazonBusiness(order))return 'Amazon Business · étiquette GOFO avec suivi';
-  return 'Amazon Standard · livraison confirmée · self delivery';
  }
  return null;
 }

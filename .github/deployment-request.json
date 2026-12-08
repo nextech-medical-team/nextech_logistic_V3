@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "bfb2522d55efe8f4daaf8b66c94b4c4a33f35747",
-  "reason": "Amazon Standard applique le message de livraison confirmée en self delivery dans les départements autorisés 24/48h ; hors zone, retour au routage normal par poids et destination."
+  "baseCommit": "6c5941c5ebedacc16c1d3df3b3430cc9320c5e37",
+  "reason": "Limiter le message Amazon Standard self delivery à la seule liste de départements 24/48 h communiquée."
 }
