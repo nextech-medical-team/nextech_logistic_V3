@@ -26,16 +26,21 @@ export function reconcileCatalogueMessage(message,proof,{errorUpdatedAt,now=Date
 
 // Local diagnostics only; caller supplies a complete fresh supplier proof.
 // No product binding, weight/cache write, stock, document or preparation action.
-export async function refreshLookupDiagnostics(db,order,proof){
+export async function refreshLookupDiagnostics(db,order,proof,{allowMappingCandidate=false}={}){
  if(proof?.status!=='active'||proof.complete!==true||proof.sourceReadOnly!==true||typeof proof.sku!=='string'||!proof.sku.trim()||!/^\d+$/.test(String(proof.variantId||''))||!/^\d+$/.test(String(proof.productId||'')))throw Error('Preuve catalogue active complète requise');
  const retired=[];
+ let mappingCandidate=false;
  await db.transaction(async tx=>{
   const current=(await tx.query('SELECT id,archived,issue,erp_live FROM orders WHERE id=$1 FOR UPDATE',[order.id])).rows[0];
   if(!current||current.archived!==false)throw Error('Commande absente ou archivée : diagnostic conservé');
   const currentBc=String(current.erp_live?.bc?.id||''),previousBc=String(order.erp_live?.bc?.id||'');
   if(currentBc!==previousBc||currentBc!==String(proof.documentId||''))throw Error('Identité du BC modifiée : diagnostic conservé');
   const lines=(await tx.query(`SELECT CASE WHEN l.source_payload->>'mappingScope'='order' THEN l.target_sku ELSE coalesce(m.target_sku,l.target_sku,l.source_sku) END sku FROM lines l JOIN orders o ON o.id=l.order_id LEFT JOIN mappings m ON m.channel=o.channel AND m.source_sku=l.source_sku WHERE l.order_id=$1`,[order.id])).rows;
-  if(!lines.some(l=>l.sku===proof.sku))throw Error('SKU absent des lignes actuelles : diagnostic conservé');
+  if(!lines.some(l=>l.sku===proof.sku)){
+   if(!allowMappingCandidate)throw Error('SKU absent des lignes actuelles : diagnostic conservé');
+   mappingCandidate=true;
+   return;
+  }
   const job=(await tx.query('SELECT status,error,updated_at FROM erp_live_jobs WHERE order_id=$1 FOR UPDATE',[order.id])).rows[0];
   if(job&&['pending','processing'].includes(job.status))throw Error('Traitement Erplain actif : diagnostic conservé');
   const carrier=(await tx.query('SELECT status FROM carrier_jobs WHERE order_id=$1 FOR UPDATE',[order.id])).rows[0];
@@ -63,5 +68,6 @@ export async function refreshLookupDiagnostics(db,order,proof){
   }
   if(retired.length)await tx.query("INSERT INTO audit(user_email,action,detail) VALUES('system','diagnostic.catalogue_lookup_reconciled',$1)",[JSON.stringify({orderId:order.id,proof,retired,preparationChanged:false})]);
  });
- return {provider:'Erplain',readOnly:true,diagnosticOnly:true,sourceReadOnly:true,localDiagnosticUpdates:retired.length>0,proof,retired,errors:[],message:retired.length?'Produit actif vérifié ; ancien diagnostic catalogue rapproché. La préparation reste à vérifier.':'Produit actif vérifié ; aucun ancien diagnostic catalogue modifié. La préparation reste à vérifier.'};
+ const message=mappingCandidate?'Produit actif vérifié. Vous pouvez enregistrer le mapping.':retired.length?'Produit actif vérifié ; ancien diagnostic catalogue rapproché. La préparation reste à vérifier.':'Produit actif vérifié ; aucun ancien diagnostic catalogue modifié. La préparation reste à vérifier.';
+ return {provider:'Erplain',readOnly:true,diagnosticOnly:true,sourceReadOnly:true,localDiagnosticUpdates:retired.length>0,proof,retired,errors:[],message};
 }

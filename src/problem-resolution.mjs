@@ -288,7 +288,7 @@ export function resolutionService(db,directory,{api=erplainAccount(directory,'li
    await stage('Lecture du SKU dans Erplain LIVE');await api.verify();const found=await readOrderSku(b.sku.trim());
    if(!found.usable)return {...found,provider:'Erplain',readOnly:true,diagnosticOnly:true,sourceReadOnly:true,errors:[]};
    const proof=catalogueLookupProof({sku:found.sku,response:{Variants:{data:found.candidates,paginatorInfo:found.lookupProof.paginatorInfo}},locationId:found.lookupProof.locationId,document:found.lookupProof.document,readAt:found.lookupProof.readAt});
-   return {...found,...await refreshLookupDiagnostics(db,o,proof)};
+   return {...found,...await refreshLookupDiagnostics(db,o,proof,{allowMappingCandidate:b.type==='mapping'})};
   }
   if(j.action==='mapping'){
    if(b.scope==='order'&&o.erp_live?.bc?.id)throw Error('BC déjà créé : utilisez « Remplacer un produit » pour modifier ce BC.');

@@ -58,6 +58,16 @@ test('newer error is preserved and compare-and-set conflict aborts',async()=>{
  const f=fixture();f.resolutions[0].updated_at=new Date(Date.now()+1).toISOString();assert.equal((await refreshLookupDiagnostics(f.db,f.order,proof())).retired.length,0);
  const conflict=fixture({conflict:true});await assert.rejects(refreshLookupDiagnostics(conflict.db,conflict.order,proof()),/transaction annulée/);
 });
+test('a mapping candidate can be verified before it appears on the order',async()=>{
+ const f=fixture({lines:[{sku:'SHOPIFY_BOX'}]});
+ const result=await refreshLookupDiagnostics(f.db,f.order,proof(),{allowMappingCandidate:true});
+ assert.equal(result.proof.status,'active');
+ assert.equal(result.localDiagnosticUpdates,false);
+ assert.deepEqual(result.retired,[]);
+ assert.match(result.message,/enregistrer le mapping/);
+ assert.equal(f.writes.length,0);
+ assert.equal(f.order.issue,missing);
+});
 test('existing BC lookup diagnostic still reconciles independently of manual pricing',async()=>{
  const f=fixture({resolutions:[]});f.order.issue='BC · SKU Erplain LIVE introuvable : COLL200200';f.job.error=f.order.issue;assert.equal((await refreshLookupDiagnostics(f.db,f.order,proof())).retired.length,2);
 });
