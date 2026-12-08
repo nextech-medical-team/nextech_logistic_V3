@@ -46,6 +46,14 @@ class GitHubReadAuthTests(unittest.TestCase):
   self.assertIn('json.dump(p,sys.stdout)',text);self.assertNotIn('< publication-packet.json',text)
   self.assertNotIn('"deploy $TARGET_SHA" "$GITHUB_READ_TOKEN"',text)
 
+ def test_production_deploy_workflow_is_manual_only(self):
+  text=(Path(__file__).parents[1]/'.github/workflows/deploy.yml').read_text()
+  trigger=text.split('permissions:',1)[0]
+  self.assertRegex(trigger,r'(?m)^on:\s*\n\s+workflow_dispatch:\s*$')
+  self.assertNotRegex(trigger,r'(?m)^\s+(?:push|pull_request|pull_request_target):')
+  self.assertEqual(text.count("if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'"),2)
+  self.assertNotIn("github.event_name == 'push'",text)
+
  def test_git_resolves_header_only_for_expected_repository(self):
   version=tuple(map(int,re.search(r"(\d+)\.(\d+)",subprocess.check_output(["git","--version"],text=True)).groups()))
   if version<(2,31):self.skipTest("GIT_CONFIG_COUNT requires Git >= 2.31; production and CI use newer Git")
