@@ -30,8 +30,10 @@ test('new Amazon Standard imports outside 48-hour departments keep weight routin
  assert.equal(amazonShippingLabelMessage(standard,config()),null);
  const selfDelivery={...order('35000'),...fresh,source_payload:{}};
  assert.equal(amazonShippingLabelMessage(selfDelivery,config()),'Amazon Standard · livraison confirmée · self delivery');
- const dynamicallyConfiguredOnly={...order('13001'),...fresh,source_payload:{}};
- assert.equal(amazonShippingLabelMessage(dynamicallyConfiguredOnly,config()),null);
+ const dynamicOnlyConfig=config();
+ dynamicOnlyConfig.amazonDeliveryRules.push({carrier:'gofo',originPostal:'02100',department:'31',workDays:2});
+ const dynamicallyConfiguredOnly={...order('31000'),...fresh,source_payload:{}};
+ assert.equal(amazonShippingLabelMessage(dynamicallyConfiguredOnly,dynamicOnlyConfig),null);
  const prime={...order('31000'),...fresh,source_payload:{isPrime:true}};
  assert.equal(chosenRoute(prime,1,config()).carrier,'gls');
  assert.match(amazonShippingInstruction(prime,config()).message,/GLS avec suivi/);
