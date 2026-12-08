@@ -42,6 +42,14 @@ export function provesLegacyPreflight(job,audit){
  &&new Date(job.updated_at).getTime()===new Date(audit.created_at).getTime();
 }
 export async function canRetryFailedCarrier(db,job,{manualRequest=false,channel=null}={}){
+ // An explicit GOFO city/postcode rejection means no shipment was accepted.
+ // A fresh human request may retry the still-unshipped BL with the selected
+ // fallback carrier; keep the guard limited to these definitive responses.
+ const gofoDestinationRefusal=/^GOFO 200301000 : (?:Please refer to \d+ for City-to-Postal Code mapping\.|Recipient postal code not exist in system postal code database|This postal code service is not available\.?$)/i;
+ if(manualRequest&&job?.status==='failed'&&job.carrier==='gofo'&&job.environment==='production'
+ &&job.failure_phase==='provider'&&job.attempts===1&&job.creation_id
+ &&Number.isFinite(Date.parse(job.creation_started_at))&&noCreationEvidence(job)
+ &&gofoDestinationRefusal.test(job.original_error||'')&&job.error===job.original_error)return true;
  // GOFO's explicit city-validation refusal is not an uncertain shipment.
  // Require its original persisted provider failure and a fresh manual request.
  if(channel==='amazon'&&manualRequest&&job?.status==='failed'&&job.carrier==='gofo'&&job.environment==='production'

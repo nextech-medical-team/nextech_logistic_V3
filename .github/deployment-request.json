@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "deploy": true,
   "branch": "main",
-  "baseCommit": "94fb19611b49921e01c53df0b91a96b1a664f17b",
-  "reason": "Accélérer les recherches par référence, BC, BL et SKU dans la liste des commandes V3."
+  "baseCommit": "bbc8e17",
+  "reason": "Autoriser la reprise GLS manuelle après un refus GOFO explicite de ville ou code postal, sans suivi créé."
 }
