@@ -69,12 +69,6 @@ export function amazonGofo48HourZone(order,config){
  const originPostal=config.amazonDeliveryOrigins?.gofo||'';
  return (config.amazonDeliveryRules||[]).some(rule=>rule.carrier==='gofo'&&rule.originPostal===originPostal&&rule.department===department&&Number(rule.workDays)===2);
 }
-export function amazonShippingInstruction(order,config){
- if(order?.channel!=='amazon'||!isNewAmazonImport(order)||isAmazonBusiness(order)||isAmazonPriority(order))return null;
- const destination=amazonDestination(order);
- if(!departmentFromPostal(destination.postal,destination.country)||amazonGofo48HourZone(order,config)||!isAmazonPrime(order))return null;
- return {carrier:'gls',message:'Amazon Prime · étiquette GLS avec suivi (GLS uniquement)'};
-}
 // Display guidance only: this message does not participate in carrier selection.
 export function amazonShippingLabelMessage(order,config,{hasExistingLabel=false}={}){
  if(order?.channel!=='amazon'||isAmazonPriority(order))return null;
@@ -88,11 +82,6 @@ export function amazonShippingLabelMessage(order,config,{hasExistingLabel=false}
   if(isAmazonBusiness(order))return 'Amazon Business · étiquette GOFO avec suivi';
  }
  return null;
-}
-export function applyAmazonOutsideGofo48(route,order,config){
- const instruction=amazonShippingInstruction(order,config);
- if(!instruction)return route;
- return {...route,carrier:instruction.carrier,parcels:instruction.carrier==='gls'?Math.ceil(route.weight/config.maxParcelKg):1,amazonShippingInstruction:instruction.message};
 }
 export function hospitalAttention(order){
  const names=[order.recipient,order.erp_live?.customer?.label,order.erp_live?.bc?.customer?.label,order.erp_live?.bl?.shipping_address?.label];

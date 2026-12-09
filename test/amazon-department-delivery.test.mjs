@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {departmentFromPostal,validateAmazonDelivery,amazonDeliveryEstimate,amazonShippingInstruction,amazonShippingLabelMessage} from '../src/amazon-delivery-policy.mjs';
+import {departmentFromPostal,validateAmazonDelivery,amazonDeliveryEstimate,amazonShippingLabelMessage} from '../src/amazon-delivery-policy.mjs';
 import {chosenRoute,configuredRoute,defaultRouting,validateRouting,loadRouting} from '../src/routing.mjs';
 
 const policy={gofoExcludedDepartments:['75','2B','971'],amazonDeliveryOrigins:{gofo:'02100',gls:'77540'},amazonDeliveryRules:[{carrier:'gofo',originPostal:'02100',department:'13',workDays:1},{carrier:'gofo',originPostal:'02100',department:'91',workDays:2},{carrier:'gls',originPostal:'77540',department:'75',workDays:2}]};
@@ -22,11 +22,10 @@ test('Amazon threshold and department exclusion select GLS without affecting oth
  assert.equal(configuredRoute('amazon',2,config(),'BE','75001').carrier,'gls');
  assert.equal(chosenRoute(order(''),2,config()).carrier,'gofo');
 });
-test('new Amazon Standard imports outside 48-hour departments keep weight routing while Prime remains GLS',()=>{
+test('Amazon Standard and Prime use configured routing outside the 48-hour zone',()=>{
  const fresh={received_at:'2026-12-05T08:00:00Z'};
  const standard={...order('31000'),...fresh,source_payload:{}};
  assert.equal(chosenRoute(standard,8,config()).carrier,'gls');
- assert.equal(amazonShippingInstruction(standard,config()),null);
  const selfDelivery='Amazon Standard · livraison confirmée · self delivery';
  assert.equal(amazonShippingLabelMessage(standard,config()),selfDelivery);
  assert.equal(amazonShippingLabelMessage({...order('35000'),...fresh},config()),null);
@@ -35,21 +34,22 @@ test('new Amazon Standard imports outside 48-hour departments keep weight routin
  const dynamicallyConfiguredOnly={...order('31000'),...fresh,source_payload:{}};
  assert.equal(amazonShippingLabelMessage(dynamicallyConfiguredOnly,dynamicOnlyConfig),selfDelivery);
  const prime={...order('31000'),...fresh,source_payload:{isPrime:true}};
- assert.equal(chosenRoute(prime,1,config()).carrier,'gls');
- assert.match(amazonShippingInstruction(prime,config()).message,/GLS avec suivi/);
+ assert.equal(chosenRoute(prime,1,config()).carrier,'gofo');
  const millau={...order('12100'),...fresh,account_manager:'amazon_prime'};
- assert.equal(chosenRoute(millau,0.5,config()).carrier,'gls');
+ assert.equal(chosenRoute(millau,0.5,config()).carrier,'gofo');
+ assert.equal(chosenRoute(millau,4,config()).carrier,'gls');
+ assert.equal(chosenRoute({...millau,transport_choice:'gofo'},0.5,config()).carrier,'gofo');
+ assert.equal(chosenRoute({...millau,transport_choice:'gls'},0.5,config()).carrier,'gls');
+ assert.equal(chosenRoute(millau,0.5,{...config(),gofoExcludedDepartments:['12']}).carrier,'gls');
  assert.equal(amazonShippingLabelMessage(millau,config()),null);
  const zone={...order('91000'),...fresh,source_payload:{isPrime:true}};
  assert.equal(chosenRoute(zone,1,config()).carrier,'gofo');
- assert.equal(amazonShippingInstruction(zone,config()),null);
  assert.equal(amazonShippingLabelMessage(zone,config()),'Amazon Prime · étiquette YT + suivi');
  assert.equal(amazonShippingLabelMessage(zone,config(),{hasExistingLabel:true}),null);
  const old={...standard,received_at:'2026-12-04T18:53:00Z'};
  assert.equal(chosenRoute(old,8,config()).carrier,'gls');
- assert.equal(amazonShippingInstruction(old,config()),null);
  const priority={...prime,source_payload:{shipServiceLevel:'Priority',isPrime:true}};
- assert.equal(amazonShippingInstruction(priority,config()),null);
+ assert.equal(amazonShippingLabelMessage(priority,config()),null);
 });
 test('Standard self delivery uses only recognized French destinations outside the requested departments',()=>{
  const regionalDepartments='35 76 91 10 51 74 77 13 17 22 28 37 38 41 44 56 59 60 62 78 79 89 92 93 94 95'.split(' ');
