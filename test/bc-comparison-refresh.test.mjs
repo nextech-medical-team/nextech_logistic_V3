@@ -34,6 +34,16 @@ function fixture(entry){
 }
 const q=live.orders.find(x=>x.reference==='Q1936380');
 
+test('an Erplain global discount stays on the recorded BC without blocking physical comparison',async()=>{
+ const entry=clone(q);
+ entry.bc.line_items.push({id:123456789,type:'global_discount',quantity:1,price:1.45,tax_amount:0,variant:null});
+ const {state,db,api}=fixture(entry);
+ const result=await refreshErplainDocuments(db,api,entry.id);
+ assert.equal(result.comparison.concordant,true);
+ assert.equal(state.order.erp_live.bc.line_items.at(-1).type,'global_discount');
+ assert.equal(state.order.erp_live.bc.line_items.at(-1).price,1.45);
+});
+
 for(const entry of live.orders)test('recorded BC fixture '+entry.reference+' preserves all documents and retires only source comparisons',async()=>{
  const {state,db}=fixture(entry),before=clone(state),r=await db.transaction(tx=>reconcileRefreshedBcDiagnostics(tx,entry.id,clone(entry.bc)));
  assert.equal(r.comparison.different,false);assert.equal(r.authority,'recorded_bc');
