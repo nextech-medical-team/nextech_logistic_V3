@@ -73,8 +73,8 @@ export async function readOrdersPage(db,{p='/api/orders',url,connection,cachedOr
       if(rows.some(r=>r.channel==='amazon')){const routing=await loadRouting(db);for(const row of rows)if(row.channel==='amazon'){
         row.delivery_estimate=amazonDeliveryEstimate(row,routing);
         const hasExistingLabel=!!row.carrier_job||!!row.source_payload?.externalLabel?.active||['shipped','in_transit','delivered'].includes(row.tracking_status)||['ready','production_ready'].includes(row.label_status);
-        const instruction=amazonShippingInstruction(row,routing),message=amazonShippingLabelMessage(row,routing);
-        row.amazon_shipping_instruction=hasExistingLabel||!message?null:{...(instruction||{}),message};
+        const message=amazonShippingLabelMessage(row,routing,{hasExistingLabel});
+        row.amazon_shipping_instruction=message?{...amazonShippingInstruction(row,routing),message}:null;
       }}
       for(const row of rows)projectCurrentDiagnostics(row);
       return {rows,transportStats,summary,total,page,pages:Math.max(1,Math.ceil(total/pageSize))};

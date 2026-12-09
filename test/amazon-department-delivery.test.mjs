@@ -27,16 +27,17 @@ test('new Amazon Standard imports outside 48-hour departments keep weight routin
  const standard={...order('31000'),...fresh,source_payload:{}};
  assert.equal(chosenRoute(standard,8,config()).carrier,'gls');
  assert.equal(amazonShippingInstruction(standard,config()),null);
- assert.equal(amazonShippingLabelMessage(standard,config()),null);
- const selfDelivery={...order('35000'),...fresh,source_payload:{}};
- assert.equal(amazonShippingLabelMessage(selfDelivery,config()),'Amazon Standard · livraison confirmée · self delivery');
+ const selfDelivery='Amazon Standard · livraison confirmée · self delivery';
+ assert.equal(amazonShippingLabelMessage(standard,config()),selfDelivery);
+ assert.equal(amazonShippingLabelMessage({...order('35000'),...fresh},config()),null);
  const dynamicOnlyConfig=config();
  dynamicOnlyConfig.amazonDeliveryRules.push({carrier:'gofo',originPostal:'02100',department:'31',workDays:2});
  const dynamicallyConfiguredOnly={...order('31000'),...fresh,source_payload:{}};
- assert.equal(amazonShippingLabelMessage(dynamicallyConfiguredOnly,dynamicOnlyConfig),null);
+ assert.equal(amazonShippingLabelMessage(dynamicallyConfiguredOnly,dynamicOnlyConfig),selfDelivery);
  const prime={...order('31000'),...fresh,source_payload:{isPrime:true}};
  assert.equal(chosenRoute(prime,1,config()).carrier,'gls');
  assert.match(amazonShippingInstruction(prime,config()).message,/GLS avec suivi/);
+ assert.equal(amazonShippingLabelMessage(prime,config(),{hasExistingLabel:true}),null);
  const zone={...order('91000'),...fresh,source_payload:{isPrime:true}};
  assert.equal(chosenRoute(zone,1,config()).carrier,'gofo');
  assert.equal(amazonShippingInstruction(zone,config()),null);
@@ -45,6 +46,21 @@ test('new Amazon Standard imports outside 48-hour departments keep weight routin
  assert.equal(amazonShippingInstruction(old,config()),null);
  const priority={...prime,source_payload:{shipServiceLevel:'Priority',isPrime:true}};
  assert.equal(amazonShippingInstruction(priority,config()),null);
+});
+test('Standard self delivery uses only recognized French destinations outside the requested departments',()=>{
+ const regionalDepartments='35 76 91 10 51 74 77 13 17 22 28 37 38 41 44 56 59 60 62 78 79 89 92 93 94 95'.split(' ');
+ const selfDelivery='Amazon Standard · livraison confirmée · self delivery';
+ for(const department of regionalDepartments)assert.equal(amazonShippingLabelMessage(order(department+'000'),config()),null,department);
+ assert.equal(amazonShippingLabelMessage({...order('75001'),received_at:'2026-11-20'},config(),{hasExistingLabel:true}),selfDelivery);
+ assert.equal(amazonShippingLabelMessage(order('93310'),config()),null);
+ assert.equal(amazonShippingLabelMessage(order('28300'),config(),{hasExistingLabel:true}),null);
+ assert.equal(amazonShippingLabelMessage(order(''),config()),null);
+ assert.equal(amazonShippingLabelMessage({...order(),address:{country:'BE',postal:'75001'}},config()),null);
+ for(const account_manager of ['amazon_prime','amazon_business','amazon_priority']){
+  assert.notEqual(amazonShippingLabelMessage({...order(),account_manager},config()),selfDelivery);
+ }
+ const bl={shipping_address:{country:'FR',postal_code:'75001'}};
+ assert.equal(amazonShippingLabelMessage({...order('35000'),erp_live:{bl}},config()),selfDelivery);
 });
 test('BL destination has authority over an older Amazon order address',()=>{
  const o={...order('13001'),erp_live:{bl:{id:'BL',shipping_address:{country:'FR',postal_code:'75001'}}}};

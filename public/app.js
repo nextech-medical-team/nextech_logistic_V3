@@ -489,10 +489,10 @@ function amazonDeliveryHtml(o){
  const reason=exclusion&&o.carrier==='gls'?'<small class="amazon-department-routing">Département '+esc(exclusion.department)+' exclu de GOFO → GLS</small>':'';
  const instruction=o.amazon_shipping_instruction?.message?'<small class="amazon-shipping-instruction">'+esc(o.amazon_shipping_instruction.message)+'</small>':'';
  if(!e)return reason+instruction;
- // The revised badge applies only to orders imported after the user's cutover.
- const newGofo48Import=new Date(o.received_at).getTime()>=Date.parse('2026-12-04T18:53:56.266Z');
- const gofo48=newGofo48Import&&o.carrier==='gofo'&&e.carrier==='gofo'&&e.state==='configured'&&e.workDays===2;
- const label=gofo48?'GOFO 48 h · À confirmer dans Amazon':e.state==='configured'?(e.workDays===1?'Zone rapide · ':'')+'Livraison estimée : '+e.workDays+' jour'+(e.workDays>1?'s':'')+' ouvré'+(e.workDays>1?'s':'')+' · '+(e.workDays*24)+'h indicatives':e.state==='partial_deliveries'?'Délai par livraison à confirmer':'Délai de livraison à confirmer';
+ const newImport=new Date(o.received_at).getTime()>=Date.parse('2026-12-04T18:53:56.266Z');
+ const gofo48=newImport&&o.carrier==='gofo'&&e.carrier==='gofo'&&e.state==='configured'&&e.workDays===2;
+ if(gofo48)return reason+instruction;
+ const label=e.state==='configured'?(e.workDays===1?'Zone rapide · ':'')+'Livraison estimée : '+e.workDays+' jour'+(e.workDays>1?'s':'')+' ouvré'+(e.workDays>1?'s':'')+' · '+(e.workDays*24)+'h indicatives':e.state==='partial_deliveries'?'Délai par livraison à confirmer':'Délai de livraison à confirmer';
  const detail=e.state==='configured'?'Grille configurée · départ '+e.originPostal+' · département '+e.department+' · délai estimé, hors jours non travaillés.':'Renseigner la grille par transporteur, entrepôt de départ et département dans les règles transporteurs.';
- return reason+instruction+'<small class="amazon-delivery-estimate'+(gofo48?' amazon-gofo48':'')+'" title="'+esc(detail)+'">'+esc(label)+'</small>';
+ return reason+instruction+'<small class="amazon-delivery-estimate" title="'+esc(detail)+'">'+esc(label)+'</small>';
 }

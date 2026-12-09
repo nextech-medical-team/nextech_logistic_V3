@@ -1,14 +1,27 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import vm from 'node:vm';
-const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8');const fn=source.match(/function amazonDeliveryHtml\(o\)\{[\s\S]*?\n\}/)[0];const context=vm.createContext({esc:v=>String(v??'')});vm.runInContext(fn,context);
-test('GOFO 48h configured destinations have a green Amazon instruction without claiming Amazon confirmation',()=>{
- const base={received_at:new Date('2026-12-04T18:53:56.266Z'),channel:'amazon',carrier:'gofo',delivery_estimate:{carrier:'gofo',state:'configured',workDays:2,originPostal:'77540',department:'62'}};
- const html=context.amazonDeliveryHtml(base);assert.match(html,/GOFO 48 h/);assert.match(html,/À confirmer dans Amazon/);assert.match(html,/amazon-gofo48/);assert.doesNotMatch(html,/48h indicatives/);
- for(const o of [{...base,received_at:'2026-12-04T18:53:56.265Z'},{...base,received_at:null},{...base,received_at:'not-a-date'},{...base,carrier:'gls',delivery_estimate:{...base.delivery_estimate,carrier:'gls'}},{...base,delivery_estimate:{...base.delivery_estimate,state:'unconfigured'}},{...base,delivery_estimate:{...base.delivery_estimate,workDays:1}}])assert.doesNotMatch(context.amazonDeliveryHtml(o),/GOFO 48 h|amazon-gofo48/);
- assert.equal(context.amazonDeliveryHtml({...base,channel:'temu'}),'');
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+
+const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+const render=source.match(/function amazonDeliveryHtml\(o\)\{[\s\S]*?\n\}/)[0];
+const context=vm.createContext({esc:value=>String(value??'')});
+vm.runInContext(render,context);
+const order={channel:'amazon',carrier:'gofo',received_at:'2026-12-04T18:53:56.266Z',delivery_estimate:{carrier:'gofo',state:'configured',workDays:2,originPostal:'77540',department:'62'}};
+
+test('GOFO 48h has no green badge and still shows an applicable shipping message',()=>{
+ assert.equal(context.amazonDeliveryHtml(order),'');
+ const message='Amazon Standard · livraison confirmée · self delivery';
+ const html=context.amazonDeliveryHtml({...order,amazon_shipping_instruction:{message}});
+ assert.equal(html,'<small class="amazon-shipping-instruction">'+message+'</small>');
+ assert.equal(context.amazonDeliveryHtml({...order,channel:'temu'}),'');
 });
 
-test('Amazon Business orders do not display a mandatory GLS rule',()=>{
- const o={channel:'amazon',amazon_business:true,received_at:'2026-12-04T18:53:56.266Z',carrier:'gls'};assert.doesNotMatch(context.amazonDeliveryHtml(o),/GLS obligatoire/);
+test('other estimates and department exclusions still render',()=>{
+ const gls={...order,carrier:'gls',delivery_estimate:{...order.delivery_estimate,carrier:'gls',department:'75'},amazon_department_routing:{department:'75'}};
+ assert.match(context.amazonDeliveryHtml(gls),/Département 75 exclu de GOFO → GLS/);
+ assert.match(context.amazonDeliveryHtml(gls),/2 jours ouvrés · 48h indicatives/);
+ assert.match(context.amazonDeliveryHtml({...order,received_at:'2026-12-03'}),/2 jours ouvrés · 48h indicatives/);
+ const fast={...order,delivery_estimate:{...order.delivery_estimate,workDays:1}};
+ assert.match(context.amazonDeliveryHtml(fast),/Zone rapide · Livraison estimée : 1 jour ouvré/);
 });
-
-test('badge styles are in a self-hosted stylesheet allowed by the production CSP',async()=>{const css=await readFile(new URL('../public/style.css',import.meta.url),'utf8');assert.match(css,/\.amazon-delivery-estimate\.amazon-gofo48/);assert.match(css,/#065f46/);const index=await readFile(new URL('../public/index.html',import.meta.url),'utf8');assert.match(index,/href="\/style\.css/);assert.doesNotMatch(context.amazonDeliveryHtml({channel:'amazon',received_at:'2026-12-04T18:53:56.266Z',carrier:'gofo',delivery_estimate:{carrier:'gofo',state:'configured',workDays:2}}),/style=/);});
