@@ -1,3 +1,4 @@
+import {isErplainCommercialLine} from './erplain-shipping-lines.mjs';
 import {usesRecordedBc} from './existing-bc-execution.mjs';
 import {createHash} from 'node:crypto';
 import {readErplainDocuments} from './erplain-document-read.mjs';
@@ -38,7 +39,7 @@ export function carrierPrevalidationProof(o,c,e,lines,bc,{now=Date.now()}={}){
  const local=new Map(),actual=new Map(),identities=new Map(),parents=new Set(),proofLines=[];
  if(!usesRecordedBc(o))for(const l of lines)local.set(l.target_sku,(local.get(l.target_sku)||0n)+units(l.target_quantity));
  for(const l of selected.line_items){
-  if(l.type==='shipping_cost')continue;
+  if(isErplainCommercialLine(l))continue;
   if(l.type!=='normal'||!id(l.parent_id)||parents.has(String(l.parent_id))||!id(l.variant?.id)||typeof l.variant.sku!=='string'||!l.variant.sku.trim()||!id(l.location?.id)||!qty(l.quantity))return fail('provider_bl_lines_invalid');
   parents.add(String(l.parent_id));const matches=bc.line_items.filter(p=>String(p.id)===String(l.parent_id));
   const p=matches[0];if(matches.length!==1||p.type!=='normal'||!qty(p.quantity)||units(l.quantity)>units(p.quantity)||String(p.variant?.id)!==String(l.variant.id)||p.variant?.sku!==l.variant.sku||String(p.location?.id)!==String(l.location.id))return fail('provider_parent_unconfirmed');

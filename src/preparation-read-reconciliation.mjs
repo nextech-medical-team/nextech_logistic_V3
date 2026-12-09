@@ -1,3 +1,4 @@
+import {isErplainCommercialLine} from './erplain-shipping-lines.mjs';
 import {usesRecordedBc,recordedBcPricing,recordedBcFingerprint} from './existing-bc-execution.mjs';
 import {createHash} from 'node:crypto';
 import {currentMappingLine,currentMappingFingerprint} from './current-mapping-line.mjs';
@@ -20,7 +21,7 @@ export function assertPreparationAddress(o,bc,bl){
   if(!normal(expected)||!normal(actual)||compare(expected)!==compare(actual))throw Error('Préparation · Adresse BC/BL différente ou incomplète : '+local);
  }
 }
-function skuTotals(rows){const m=new Map();for(const l of rows){if(l.type==='shipping_cost')continue;const sku=l.sku||l.variant?.sku,q=Number(l.quantity);if(!sku||!Number.isFinite(q)||q<=0)throw Error('Préparation · Références ou quantités reçues incomplètes');m.set(sku,(m.get(sku)||0)+q);}if(!m.size)throw Error('Préparation · Aucune ligne produit vérifiable');return JSON.stringify([...m].sort());}
+function skuTotals(rows){const m=new Map();for(const l of rows){if(isErplainCommercialLine(l))continue;const sku=l.sku||l.variant?.sku,q=Number(l.quantity);if(!sku||!Number.isFinite(q)||q<=0)throw Error('Préparation · Références ou quantités reçues incomplètes');m.set(sku,(m.get(sku)||0)+q);}if(!m.size)throw Error('Préparation · Aucune ligne produit vérifiable');return JSON.stringify([...m].sort());}
 async function assertRecheckIdle(db,id){await assertDocumentIdle(db,id);if((await db.query("SELECT 1 FROM correction_jobs WHERE order_id=$1 AND status IN ('pending','queued','running','applying','checking','waiting') UNION ALL SELECT 1 FROM resolution_jobs WHERE order_id=$1 AND status IN ('pending','processing')",[id])).rows.length)throw Error('Traitement en cours : rapprochement périodique différé');}
 export async function existingLabelProof(db,o){
  if(o.channel==='temu'){

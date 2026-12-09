@@ -1,3 +1,4 @@
+import {isErplainCommercialLine} from './erplain-shipping-lines.mjs';
 import {assertFullOrderStock} from './stock-gate.mjs';
 import {withShipmentLock} from './shipment-lock.mjs';
 const stockNumber=value=>(typeof value==='number'||typeof value==='string'&&value.trim()!=='')&&Number.isFinite(Number(value));
@@ -18,7 +19,7 @@ export async function assertNewBcStock(api,lines,products){
  if(!Array.isArray(lines)||!lines.length)throw Error('Stock non vérifiable avant BC : lignes absentes');
  const snapshots=new Map(),rereads=new Map(),checked=[];
  for(const line of lines){
-  if(line.type==='shipping_cost'&&!line.variant)continue;
+  if(isErplainCommercialLine(line))continue;
   const id=String(line.variant?.id||''),location=String(line.location?.id||'');
   const matches=products?Object.values(products).filter(v=>String(v.id)===id):[line.variant];
   if(!/^\d+$/.test(id)||!/^\d+$/.test(location)||matches.length!==1||!matches[0].sku)throw Error('Stock non vérifiable avant BC : produit absent');

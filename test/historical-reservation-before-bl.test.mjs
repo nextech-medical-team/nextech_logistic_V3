@@ -13,3 +13,18 @@ test('live reader passes prepublication scope explicitly and remains read only',
 test('published reservation cycle requires exactly one physical debit and no extra available debit',()=>{const f=fixture();const bl={id:'bl',status:'pending',update_stock:true,line_items:[{...f.bc.line_items[0],parent_id:'l'}]};f.bc.shipping_orders.data=[bl];const row={id:'bl-log',document_id:'bl',order_type:'ShippingOrder',variant:{id:'2'},location:{id:'3'},on_hand_diff:-80,available_diff:0};f.evidence[0].shipping=[row];const blEvidence=[{bl:'bl',variant:'2',complete:true,rows:[row]}];assert.equal(verifyHistoricalStock(f.bc,f.evidence,{bl,blEvidence}).stockModel,'reservation_bc_sortie_bl');row.on_hand_diff=-79;assert.throws(()=>verifyHistoricalStock(f.bc,f.evidence,{bl,blEvidence}),/physiques/);row.on_hand_diff=-80;row.available_diff=-80;assert.throws(()=>verifyHistoricalStock(f.bc,f.evidence,{bl,blEvidence}),/physiques/);});
 
 test('historical paths do not require line reservation equality when stock is usable',()=>{const f=fixture();f.bc.line_items[0].reserved_quantity=0;f.bc.line_items[0].available=80;assert.equal(verifyHistoricalStock(f.bc,f.evidence,{reservationOnly:true}).reservationVerified,true);assert.equal(verifyHistoricalStock(f.bc,f.evidence,before).beforeBlPublication,true);});
+test('an explicit global discount does not participate in the BC or BL stock ledger',()=>{
+ const {bc,evidence}=fixture();
+ const discount={id:'discount',type:'global_discount',quantity:1,price:1.45,variant:null};
+ bc.line_items.push(discount);
+ assert.equal(verifyHistoricalStock(bc,evidence,before).quantities[0].quantity,80);
+ const bl={id:'bl',status:'pending',update_stock:true,line_items:[{...bc.line_items[0],parent_id:'l'},discount]};
+ const row={id:'bl-log',document_id:'bl',order_type:'ShippingOrder',variant:{id:'2'},location:{id:'3'},on_hand_diff:-80,available_diff:0};
+ bc.shipping_orders.data=[bl];
+ evidence[0].shipping=[row];
+ const proof={bl,blEvidence:[{bl:'bl',variant:'2',complete:true,rows:[row]}]};
+ assert.equal(verifyHistoricalStock(bc,evidence,proof).stockModel,'reservation_bc_sortie_bl');
+ assert.equal(bc.line_items[1].price,1.45);
+ discount.type='normal';
+ assert.throws(()=>verifyHistoricalStock(bc,evidence,proof),/lignes BL invalides/);
+});

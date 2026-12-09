@@ -1,3 +1,4 @@
+import {isErplainCommercialLine} from './erplain-shipping-lines.mjs';
 import {recoveredPendingScope} from './erplain-pending-scope.mjs';
 import {readErplainDocuments} from './erplain-document-read.mjs';
 
@@ -21,13 +22,13 @@ export function pendingBlDiagnosticProof(order,bc,local){
   if(['cancelled','unpublished'].includes(bl.status))continue;
   if(!Array.isArray(bl.line_items))return fail('shipping_lines_incomplete');
   for(const line of bl.line_items){
-   if(line.type==='shipping_cost')continue;
+   if(isErplainCommercialLine(line))continue;
    if(line.type!=='normal'||!quantity(line.quantity)||!id(line.variant?.id)||!id(line.parent_id)||!id(line.location?.id))return fail('shipping_lines_invalid');
    const parent=bc.line_items.filter(item=>String(item.id)===String(line.parent_id));
    if(parent.length!==1||String(parent[0].variant?.id)!==String(line.variant.id)||String(parent[0].location?.id)!==String(line.location.id))return fail('shipping_parent_not_confirmed');
   }
  }
- for(const line of bc.line_items){if(line.type==='shipping_cost')continue;if(line.type!=='normal'||!quantity(line.quantity)||!id(line.id)||!id(line.variant?.id)||!id(line.location?.id))return fail('provider_lines_invalid');}
+ for(const line of bc.line_items){if(isErplainCommercialLine(line))continue;if(line.type!=='normal'||!quantity(line.quantity)||!id(line.id)||!id(line.variant?.id)||!id(line.location?.id))return fail('provider_lines_invalid');}
  let scope;try{scope=recoveredPendingScope(bc,order);}catch{return fail('pending_scope_not_confirmed');}
  if(!scope.scoped||scope.pending.length!==1||String(scope.pending[0].id)!==String(state.bl.id))return fail('selected_bl_not_confirmed');
  const actual=new Map(),expected=new Map();

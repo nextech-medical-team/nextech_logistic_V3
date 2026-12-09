@@ -1,3 +1,4 @@
+import {isErplainCommercialLine} from './erplain-shipping-lines.mjs';
 import {usesNativeBlCycle,readNativeBlCycle} from './native-bl-policy.mjs';
 import {assertNoHistoricalStockRemoval,readInheritedBlLedger} from './historical-stock-proof.mjs';
 
@@ -6,7 +7,7 @@ function quantities(rows,requireType=false){
  if(!Array.isArray(rows))return fail('lignes absentes');
  const totals=new Map();
  for(const l of rows){
-  if(l.type==='shipping_cost')continue;
+  if(isErplainCommercialLine(l))continue;
   if((requireType?l.type!=='normal':l.type&&l.type!=='normal')||!l.variant?.id||!l.location?.id||l.quantity==null||!Number.isFinite(Number(l.quantity))||Number(l.quantity)<=0)return fail('lignes invalides');
   const key=String(l.variant.id)+':'+String(l.location.id);totals.set(key,(totals.get(key)||0)+Number(l.quantity));
  }

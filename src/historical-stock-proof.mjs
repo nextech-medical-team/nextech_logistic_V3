@@ -1,3 +1,4 @@
+import {isErplainCommercialLine} from './erplain-shipping-lines.mjs';
 import {usesNativeBlCycle,readNativeBlCycle} from './native-bl-policy.mjs';
 import {assertFullOrderStock} from './stock-gate.mjs';
 // Match only the existing preparable BL, while keeping the full BC for its stock ledger.
@@ -10,7 +11,7 @@ export function historicalPendingLines(bc,bl,{allowPendingSiblings=false}={}){
  function allocations(shipment,target){
   if(!Array.isArray(shipment.line_items))throw Error('Quantités BL historiques non reçues');
   for(const item of shipment.line_items){
-   if(item.type==='shipping_cost')continue;
+   if(isErplainCommercialLine(item))continue;
    let matches=item.parent_id?all.filter(l=>String(l.id)===String(item.parent_id)):[];
    if(!matches.length)matches=all.filter(l=>String(l.variant?.id)===String(item.variant?.id)&&String(l.location?.id)===String(item.location?.id));
    const q=Number(item.quantity);
@@ -43,7 +44,7 @@ export function verifyHistoricalStock(bc, evidence,{bl=null,blEvidence=[],pendin
  if(bl){
   const selected=pendingBlScope?historicalPendingLines(bc,bl,{allowPendingSiblings}):null;
   if(!bl.id||typeof bl.update_stock!=='boolean'||(!pendingBlScope&&!((bc.shipping_orders.data.length===1&&String(bc.shipping_orders.data[0].id)===String(bl.id))||(bl.status==='unpublished'&&bc.shipping_orders.data.length===0&&bl.orders?.paginatorInfo?.hasMorePages===false&&bl.orders?.data?.length===1&&String(bl.orders.data[0].id)===String(bc.id))))||!['unpublished','pending','ready_to_ship','make_the_shipment','in_preparation'].includes(bl.status))return fail('BL associé ou politique de stock non conforme');
-  const quantities=rows=>{const m=new Map();if(!Array.isArray(rows))return fail('lignes BL absentes');for(const l of rows){if(l.type==='shipping_cost')continue;if(l.type!=='normal'||!l.variant?.id||!l.location?.id||l.quantity==null||!Number.isFinite(Number(l.quantity))||Number(l.quantity)<=0)return fail('lignes BL invalides');const key=String(l.variant.id)+':'+String(l.location.id);m.set(key,(m.get(key)||0)+Number(l.quantity));}return JSON.stringify([...m].sort());};
+  const quantities=rows=>{const m=new Map();if(!Array.isArray(rows))return fail('lignes BL absentes');for(const l of rows){if(isErplainCommercialLine(l))continue;if(l.type!=='normal'||!l.variant?.id||!l.location?.id||l.quantity==null||!Number.isFinite(Number(l.quantity))||Number(l.quantity)<=0)return fail('lignes BL invalides');const key=String(l.variant.id)+':'+String(l.location.id);m.set(key,(m.get(key)||0)+Number(l.quantity));}return JSON.stringify([...m].sort());};
   if(quantities(bl.line_items)!==quantities(selected||bc.line_items))return fail('quantités ou emplacements BC/BL différents');
   if(bl.update_stock===true){
    const variants=new Set(bl.line_items.filter(l=>l.type==='normal').map(l=>String(l.variant.id)));
@@ -56,7 +57,7 @@ export function verifyHistoricalStock(bc, evidence,{bl=null,blEvidence=[],pendin
  }else if(bc.shipping_orders.data.length)return fail('BL existant');
  const expected=new Map();
  for(const l of bc.line_items){
-  if(l.type==='shipping_cost')continue;
+  if(isErplainCommercialLine(l))continue;
   if(l.type!=='normal'||!l.variant?.id||!l.location?.id||!Number.isFinite(Number(l.quantity))||Number(l.quantity)<=0)return fail('ligne invalide');
   if(l.variant.track_inventory===false)continue;
   const key=String(l.variant.id)+':'+String(l.location.id);
@@ -96,7 +97,7 @@ export function verifyHistoricalStock(bc, evidence,{bl=null,blEvidence=[],pendin
    if(pendingBlScope||bc.shipping_orders.data.length||bl&&bl.update_stock!==true)return fail('réservation avant BL non exclusive');
    if(evidence.some(p=>!Array.isArray(p.shipping)||p.shipping.length)||blEvidence.some(p=>p.rows.length))return fail('mouvement BL présent avant publication');
    for(const l of bc.line_items){
-    if(l.type==='shipping_cost')continue;
+    if(isErplainCommercialLine(l))continue;
     if(typeof l.variant.track_inventory!=='boolean')return fail('politique produit non vérifiée');
     if(!l.variant.track_inventory)continue;
     const number=v=>typeof v==='number'&&Number.isFinite(v);
@@ -114,7 +115,7 @@ export function verifyHistoricalStock(bc, evidence,{bl=null,blEvidence=[],pendin
    if(shipment.status==='cancelled')continue;
    if(shipment.update_stock!==true)return fail('politique de stock BL différente');
    for(const l of shipment.line_items){
-    if(l.type==='shipping_cost')continue;
+    if(isErplainCommercialLine(l))continue;
     const parent=bc.line_items.filter(x=>String(x.id)===String(l.parent_id));
     if(l.type!=='normal'||parent.length!==1||String(parent[0].variant?.id)!==String(l.variant?.id)||String(parent[0].location?.id)!==String(l.location?.id)||!Number.isFinite(Number(l.quantity))||Number(l.quantity)<=0)return fail('lignes BL incohérentes');
     if(parent[0].variant.track_inventory===false)continue;
@@ -234,7 +235,7 @@ export async function historicalPreparationProof(api,o,{beforeBlPublication=fals
  const r=await api.request('query V3HistoricalPreparation($id:ID!){Order(id:$id){id created_at status update_stock line_items{id type quantity reserved_quantity shipped_quantity on_hand available location{id} variant{id sku track_inventory}} shipping_orders(first:100){data{id status update_stock line_items{parent_id type quantity location{id} variant{id}}} paginatorInfo{hasMorePages}}}}',{id});
  const bc=r.Order;
  if(String(bc?.id)!==id)throw Error('BC historique demandé non reçu');
- const expected=rows=>{const m=new Map();if(!Array.isArray(rows))throw Error('Produits historiques absents');for(const l of rows){if(l.type==='shipping_cost')continue;if((l.type&&l.type!=='normal')||!l.variant?.id||!l.location?.id||!Number.isFinite(Number(l.quantity))||Number(l.quantity)<=0)throw Error('Produits historiques incomplets');const k=String(l.variant.id)+':'+String(l.location.id);m.set(k,(m.get(k)||0)+Number(l.quantity));}return JSON.stringify([...m].sort());};
+ const expected=rows=>{const m=new Map();if(!Array.isArray(rows))throw Error('Produits historiques absents');for(const l of rows){if(isErplainCommercialLine(l))continue;if((l.type&&l.type!=='normal')||!l.variant?.id||!l.location?.id||!Number.isFinite(Number(l.quantity))||Number(l.quantity)<=0)throw Error('Produits historiques incomplets');const k=String(l.variant.id)+':'+String(l.location.id);m.set(k,(m.get(k)||0)+Number(l.quantity));}return JSON.stringify([...m].sort());};
  const pendingBlScope=Boolean(o.source_payload?.erplainImported&&o.source_payload?.account==='live'&&o.erp_live.pendingBlIds?.length);
  if(!pendingBlScope&&expected(o.items)!==expected(bc.line_items))throw Error('BC historique modifié : produits ou quantités à rapprocher');
  let bl=null;
