@@ -1,4 +1,4 @@
-import {isAmazonBusiness,hospitalAttention,isNewAmazonImport,amazonShippingInstruction,amazonShippingLabelMessage} from './amazon-delivery-policy.mjs';
+import {isAmazonBusiness,hospitalAttention,isNewAmazonImport,amazonShippingLabelMessage} from './amazon-delivery-policy.mjs';
 import {loadRouting} from './routing.mjs';
 import {amazonDeliveryEstimate} from './amazon-delivery-policy.mjs';
 import {orderQuery} from './order-query.mjs';
@@ -72,9 +72,8 @@ export async function readOrdersPage(db,{p='/api/orders',url,connection,cachedOr
       }
       if(rows.some(r=>r.channel==='amazon')){const routing=await loadRouting(db);for(const row of rows)if(row.channel==='amazon'){
         row.delivery_estimate=amazonDeliveryEstimate(row,routing);
-        const hasExistingLabel=!!row.carrier_job||!!row.source_payload?.externalLabel?.active||['shipped','in_transit','delivered'].includes(row.tracking_status)||['ready','production_ready'].includes(row.label_status);
-        const message=amazonShippingLabelMessage(row,routing,{hasExistingLabel});
-        row.amazon_shipping_instruction=message?{...amazonShippingInstruction(row,routing),message}:null;
+        const message=amazonShippingLabelMessage(row);
+        row.amazon_shipping_instruction=message?{message}:null;
       }}
       for(const row of rows)projectCurrentDiagnostics(row);
       return {rows,transportStats,summary,total,page,pages:Math.max(1,Math.ceil(total/pageSize))};

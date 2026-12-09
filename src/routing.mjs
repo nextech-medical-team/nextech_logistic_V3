@@ -2,7 +2,7 @@ import {assertDirectCarrierAllowed} from './temu-label-policy.mjs';
 import {erplainTransportChannel} from './erplain-label-required.mjs';
 import {defaultShopifyServices,configuredShopifyMode} from './shopify-delivery.mjs';
 import {parcelWeightKg} from './weight-arithmetic.mjs';
-import {validateAmazonDelivery,applyAmazonDepartment,amazonDestination,applyAmazonOutsideGofo48} from './amazon-delivery-policy.mjs';
+import {validateAmazonDelivery,applyAmazonDepartment,amazonDestination} from './amazon-delivery-policy.mjs';
 export const defaultInternational={product:'PARCEL',flexDelivery:true,incoterm:''};
 export const defaultRouting={maxParcelKg:30,shopifyServices:defaultShopifyServices,international:defaultInternational,rules:[
  {channel:'amazon',type:'threshold',threshold:3,below:'gofo',above:'gls'},
@@ -50,7 +50,7 @@ export async function loadRouting(db){
 }
 
 export function chosenRoute(order,weight,config=defaultRouting){
- const destination=amazonDestination(order),finish=route=>applyAmazonOutsideGofo48(applyAmazonDepartment(route,{channel:order.channel,...destination},config),order,config);
+ const destination=amazonDestination(order);
  if(order.channel==='temu'){
   if(order.transport_choice){assertDirectCarrierAllowed(order,order.transport_choice);return configuredRoute('manual',weight,{...config,rules:[{channel:'manual',type:'fixed',fixed:order.transport_choice}]},order.address?.country);}
   return configuredRoute('temu',weight,config,order.address?.country);
@@ -63,8 +63,9 @@ export function chosenRoute(order,weight,config=defaultRouting){
   if(mode==='relay')return configuredRoute('relay',weight,config,order.address?.country);
  }
  const carrier=order.transport_choice;
- if(!carrier)return finish(configuredRoute(order.channel==='shopify'&&order.source_payload?.shopifyDeliveryMode==='relay'?'relay':channel,weight,config,order.channel==='amazon'?destination.country:order.address?.country,order.channel==='amazon'?destination.postal:''));
+ if(!carrier)return configuredRoute(order.channel==='shopify'&&order.source_payload?.shopifyDeliveryMode==='relay'?'relay':channel,weight,config,order.channel==='amazon'?destination.country:order.address?.country,order.channel==='amazon'?destination.postal:'');
  if(!['gls','gofo'].includes(carrier))throw Error('Choix transporteur non autorisé pour cette commande');
  if(carrier==='gofo'&&String(order.channel==='amazon'?destination.country:order.address?.country).trim().toUpperCase()!=='FR')throw Error('GOFO : livraison en France uniquement ; choisir GLS pour ce pays');
- return finish(configuredRoute('manual',weight,{...config,rules:[{channel:'manual',type:'fixed',fixed:carrier}]},order.channel==='amazon'?destination.country:order.address?.country));
+ const route=configuredRoute('manual',weight,{...config,rules:[{channel:'manual',type:'fixed',fixed:carrier}]},order.channel==='amazon'?destination.country:order.address?.country);
+ return applyAmazonDepartment(route,{channel:order.channel,...destination},config);
 }

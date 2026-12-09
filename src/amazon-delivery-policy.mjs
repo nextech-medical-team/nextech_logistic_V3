@@ -61,40 +61,11 @@ function isAmazonPriority(order){
  if(order?.account_manager==='amazon_priority'||order?.amazon_priority===true)return true;
  return Object.entries(order?.source_payload||{}).some(([key,value])=>['shipservicelevel','shippingservicelevel'].includes(key.toLowerCase().replace(/[^a-z0-9]/g,''))&&String(value).trim().toLowerCase()==='priority');
 }
-export function amazonGofo48HourZone(order,config){
- if(order?.channel!=='amazon')return false;
+// This instruction is for display only. Transport selection uses the normal routing rules.
+export function amazonShippingLabelMessage(order){
+ if(order?.channel!=='amazon'||isAmazonPriority(order)||isAmazonBusiness(order)||isAmazonPrime(order))return null;
  const destination=amazonDestination(order),department=departmentFromPostal(destination.postal,destination.country);
- if(!department)return false;
- if(amazon48hDepartments.has(department))return true;
- const originPostal=config.amazonDeliveryOrigins?.gofo||'';
- return (config.amazonDeliveryRules||[]).some(rule=>rule.carrier==='gofo'&&rule.originPostal===originPostal&&rule.department===department&&Number(rule.workDays)===2);
-}
-export function amazonShippingInstruction(order,config){
- if(order?.channel!=='amazon'||!isNewAmazonImport(order)||isAmazonBusiness(order)||isAmazonPriority(order))return null;
- const destination=amazonDestination(order);
- if(!departmentFromPostal(destination.postal,destination.country)||amazonGofo48HourZone(order,config)||!isAmazonPrime(order))return null;
- return {carrier:'gls',message:'Amazon Prime · étiquette GLS avec suivi (GLS uniquement)'};
-}
-// Display guidance only: this message does not participate in carrier selection.
-export function amazonShippingLabelMessage(order,config,{hasExistingLabel=false}={}){
- if(order?.channel!=='amazon'||isAmazonPriority(order))return null;
- const destination=amazonDestination(order),department=departmentFromPostal(destination.postal,destination.country);
- if(department&&!amazon48hDepartments.has(department)&&!isAmazonBusiness(order)&&!isAmazonPrime(order)){
-  return 'Amazon Standard · livraison confirmée · self delivery';
- }
- if(hasExistingLabel)return null;
- const instruction=amazonShippingInstruction(order,config);
- if(instruction)return instruction.message;
- if(isNewAmazonImport(order)&&amazonGofo48HourZone(order,config)){
-  if(isAmazonPrime(order))return 'Amazon Prime · étiquette YT + suivi';
-  if(isAmazonBusiness(order))return 'Amazon Business · étiquette GOFO avec suivi';
- }
- return null;
-}
-export function applyAmazonOutsideGofo48(route,order,config){
- const instruction=amazonShippingInstruction(order,config);
- if(!instruction)return route;
- return {...route,carrier:instruction.carrier,parcels:instruction.carrier==='gls'?Math.ceil(route.weight/config.maxParcelKg):1,amazonShippingInstruction:instruction.message};
+ return department&&!amazon48hDepartments.has(department)?'Amazon Standard · livraison confirmée · self delivery':null;
 }
 export function hospitalAttention(order){
  const names=[order.recipient,order.erp_live?.customer?.label,order.erp_live?.bc?.customer?.label,order.erp_live?.bl?.shipping_address?.label];
