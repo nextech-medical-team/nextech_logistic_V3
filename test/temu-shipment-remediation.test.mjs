@@ -51,3 +51,33 @@ test('read-only diagnostic reports confirmed shipment, never a label or payment 
  assert.deepEqual(diagnostic.errors,[]);assert.match(diagnostic.message,/confirme l’expédition/);assert.doesNotMatch(diagnostic.message,/étiquette\(s\) disponible/);
  assert.match(diagnostic.message,/paiement ne sont pas prouvés/);
 });
+
+test('recover a Seller Center purchase and keep the real label cost when TEMU also returns an estimate',async t=>{
+ const db=await createTemuExcelTestDatabase();t.after(()=>db.close());await initializeTemuShipping(db);
+ const shipment=api();
+ let price={amount:'4.80',currency:'EUR'};
+ shipment.read=async type=>{
+  if(type==='bg.logistics.shipment.document.get')return {
+   shippingLabelUrlList:[{packageSn:packages[0],documentType:'SHIPPING_LABEL_PDF',url:'https://example.invalid/label.pdf'}]
+  };
+  assert.equal(type,'bg.logistics.shipment.result.get');
+  return {packageInfoResultList:[{
+   packageSn:packages[0],shippingLabelStatus:1,trackingNumber:'TRACK123',
+   ...price,estimatedAmount:'3.00',estimatedCurrencyCode:'EUR',
+   orderSendInfoList:[{parentOrderSn:reference}]
+  }]};
+ };
+ shipment.pdf=async()=>Buffer.from('%PDF-1.4\n');
+ const service=temuShipping(db,shipment);
+ const job=await service.recover(reference,{packages});
+ assert.equal(job.status,'complete');
+ assert.equal(job.attempt_id,null);
+ const [parcel]=job.result.packageInfoResultList;
+ assert.equal(parcel.amount,'4.80');
+ assert.equal(parcel.currency,'EUR');
+ assert.equal(parcel.costEstimated,false);
+ price={};
+ const refreshed=await service.recover(reference,{packages});
+ assert.equal(refreshed.result.packageInfoResultList[0].amount,'4.80');
+ assert.equal(refreshed.result.packageInfoResultList[0].costEstimated,false);
+});

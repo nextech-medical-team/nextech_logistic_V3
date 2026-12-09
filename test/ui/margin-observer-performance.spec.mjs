@@ -31,3 +31,25 @@ test('new rows receive margin after structural mutation',async({page})=>{
 test('TEMU host on delivered row with absent margin settles without stale loading text',async({page})=>{
  await fixture(page,{missing:true});await page.evaluate(()=>{const cell=document.createElement('td');cell.dataset.temuMargin='A';cell.textContent='Chargement de la marge…';document.querySelector('#order-rows tr').append(cell);});await expect(page.locator('[data-temu-margin]')).toHaveText('—');await expect(page.locator('.order-country')).toHaveText('FR');expect(await page.evaluate(()=>marginObserverTripped)).toBe(false);
 });
+
+test('TEMU margin shows the calculator and refreshes a single order at its real label cost',async({page})=>{
+ await fixture(page,{delivered:false,status:'positive'});
+ await page.evaluate(async()=>{
+  const reading=fixtureRows[0];Object.assign(reading,{channel:'temu',calculatorUsed:true,shippingEstimated:true});
+  window.api=async url=>{
+   if(url==='/api/margins')return {available:false,reason:'Synthetic fixture',calculatedAt:'2026-12-09T10:00:00Z',rows:[{...reading}]};
+   if(url==='/api/margins?reference=PERFORMANCE-TEST')return {available:false,reason:'Synthetic fixture',calculatedAt:'2026-12-09T10:01:00Z',rows:[{...reading,profit:8,shippingEstimated:false}]};
+   throw Error('Unexpected request '+url);
+  };
+  await V3Margins.refresh();
+ });
+ const chip=page.locator('[data-margin-chip]');
+ await expect(chip).toContainText('Marge calculée avec le calculateur V3');
+ await expect(chip).toContainText('Coût TEMU estimé');
+ await chip.click();
+ await page.getByRole('button',{name:'Actualiser le calcul'}).click();
+ await expect(page.locator('#margin-state')).toHaveText('Marge calculée avec le calculateur V3 · Coût réel TEMU');
+ await expect(chip).toContainText('Coût réel TEMU');
+ await page.evaluate(()=>V3Margins.refresh());
+ await expect(chip).toContainText('Coût réel TEMU');
+});

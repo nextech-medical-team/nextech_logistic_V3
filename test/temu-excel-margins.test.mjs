@@ -17,7 +17,20 @@ test('existing calculator uses Excel seller revenue, contribution once, catalogu
  assert.deepEqual(result.issues,[]);assert.equal(result.status,'positive');
  assert.equal(result.revenue,18);assert.equal(result.purchase,12);assert.equal(result.supplierShipping,2);assert.equal(result.shipping,5);assert.equal(result.credit,2);assert.equal(result.profit,1);assert.match(result.shippingSource,/Devis TEMU/);
  f.job.plan.amount=12;const updated=(await service.get({fresh:true})).rows[0];assert.equal(updated.profit,-4);assert.equal(updated.status,'negative');
- f.job.result={packageInfoResultList:[{packageSn:'PK-1',estimatedAmount:3,estimatedCurrencyCode:'EUR',orderSendInfoList:[{parentOrderSn:f.order.reference}]}]};const paid=(await service.get({fresh:true})).rows[0];assert.equal(paid.shipping,2.5);assert.match(paid.shippingSource,/Coût étiquette/);
+ f.job.result={packageInfoResultList:[{packageSn:'PK-1',estimatedAmount:3,estimatedCurrencyCode:'EUR',orderSendInfoList:[{parentOrderSn:f.order.reference}]}]};
+ const estimated=(await service.get()).rows[0];
+ assert.equal(estimated.shipping,2.5);assert.equal(estimated.shippingEstimated,true);
+ assert.equal(estimated.calculatorUsed,true);assert.match(estimated.shippingSource,/Coût étiquette TEMU estimé/);
+ Object.assign(f.job.result.packageInfoResultList[0],{amount:4.8,currency:'EUR',costEstimated:false});
+ const paid=(await service.get({reference:f.order.reference})).rows[0];
+ assert.equal(paid.shipping,4);assert.equal(paid.shippingEstimated,false);
+ assert.equal(paid.calculatorUsed,true);assert.match(paid.shippingSource,/Coût réel étiquette TEMU/);
+ assert.equal(paid.profit,2);
+ f.job.plan=null;
+ f.job.result.packageInfoResultList=[{packageSn:'PK-1',orderSendInfoList:[{parentOrderSn:f.order.reference}]}];
+ const pdfOnly=(await service.get({reference:f.order.reference})).rows[0];
+ assert.equal(pdfOnly.shipping,5);assert.equal(pdfOnly.shippingEstimated,true);
+ assert.match(pdfOnly.shippingSource,/Estimation TEMU/);
 });
 test('Excel margin follows destination VAT rather than the retail tax in the report',async()=>{
  const f=fixture();f.order.address.country='SK';f.line.source_payload.excel["Taxe d'expédition"]='0.40 EUR';

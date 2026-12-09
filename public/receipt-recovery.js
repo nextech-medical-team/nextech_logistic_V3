@@ -61,7 +61,7 @@
  }
  async function recoverTemu(reference,id,attempt){
   if(current?.id!==id||attempt>=12)return;
-  try{const result=await api('/api/temu/recover',{reference});if(result.status==='complete'){await load(id);return;}if(['uncertain','shipment_error','document_unavailable'].includes(result.status)){error(Error(result.error||'Résultat TEMU à vérifier ; aucun nouvel achat relancé.'));return;}setTimeout(()=>recoverTemu(reference,id,attempt+1),5000);}catch(e){error(e);}
+  try{const result=await api('/api/temu/recover',{reference});if(result.documents)void window.V3Margins?.refreshOrder(reference);if(result.status==='complete'){await load(id);return;}if(['uncertain','shipment_error','document_unavailable'].includes(result.status)){error(Error(result.error||'Résultat TEMU à vérifier ; aucun nouvel achat relancé.'));return;}setTimeout(()=>recoverTemu(reference,id,attempt+1),5000);}catch(e){error(e);}
  }
  async function exportStatus(id,runId=current?.id,revision=exportRevision){
   try{

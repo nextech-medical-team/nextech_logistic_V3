@@ -1,3 +1,4 @@
+import {temuParcelCost} from './temu-margin-data.mjs';
 import {selectTemuWarehouse} from './temu-warehouse-policy.mjs';
 import {assertTemuLabelOrder,assertTemuLabelPurchaseOrder,positiveTemuClaimGuard} from './temu-label-order-policy.mjs';
 import {recoverMissingTemuPdfs} from './temu-pdf-archive.mjs';
@@ -133,7 +134,17 @@ export function temuShipping(db,api,{quoteOrderPolicy=null,fixedWeight=null}={})
     result.packageInfoResultList=confirmed;result.confirmedShipmentSource='bg.logistics.shipment.v2.get';result.previousLabelResult=j?.result?.previousLabelResult||{status:j?.status,error:j?.error,result:j?.result};
    }
   }
-  for(const p of result.packageInfoResultList||[]){p.carrier=p.shippingCompanyName||p.carrier;p.amount=p.estimatedAmount??p.amount;p.currency=p.estimatedCurrencyCode||p.currency;p.costEstimated=p.estimatedAmount!==undefined;}
+  const priorParcels=new Map((j?.result?.packageInfoResultList||[]).map(parcel=>[parcel.packageSn,parcel]));
+  for(const parcel of result.packageInfoResultList||[]){
+   parcel.carrier=parcel.shippingCompanyName||parcel.carrier;
+   let cost=temuParcelCost(parcel);
+   const previous=priorParcels.get(parcel.packageSn);
+   if(cost?.estimated!==false&&parcel.trackingNumber&&parcel.trackingNumber===previous?.trackingNumber&&Number(parcel.shippingLabelStatus)!==2){
+    const previousCost=temuParcelCost(previous);
+    if(previousCost?.estimated===false)cost=previousCost;
+   }
+   if(cost)Object.assign(parcel,{amount:cost.amount,currency:cost.currency,costEstimated:cost.estimated});
+  }
   const details=result.packageInfoResultList||[];for(const p of details){if(!packages.includes(p.packageSn)||!p.orderSendInfoList?.length||!p.orderSendInfoList.some(l=>l.parentOrderSn===reference))throw new Error('Identité du colis non vérifiable');}
   if(new Set(details.map(p=>p.packageSn)).size!==packages.length||details.length!==packages.length)throw new Error('Résultat TEMU incomplet : récupération à relancer');
   const {count,documentWarnings}=await recoverMissingTemuPdfs(db,api,reference,details);
