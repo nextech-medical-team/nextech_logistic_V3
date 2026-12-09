@@ -83,8 +83,6 @@ export function amazonShippingLabelMessage(order,config,{hasExistingLabel=false}
   return 'Amazon Standard · livraison confirmée · self delivery';
  }
  if(hasExistingLabel)return null;
- const instruction=amazonShippingInstruction(order,config);
- if(instruction)return instruction.message;
  if(isNewAmazonImport(order)&&amazonGofo48HourZone(order,config)){
   if(isAmazonPrime(order))return 'Amazon Prime · étiquette YT + suivi';
   if(isAmazonBusiness(order))return 'Amazon Business · étiquette GOFO avec suivi';

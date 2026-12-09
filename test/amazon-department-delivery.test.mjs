@@ -37,10 +37,14 @@ test('new Amazon Standard imports outside 48-hour departments keep weight routin
  const prime={...order('31000'),...fresh,source_payload:{isPrime:true}};
  assert.equal(chosenRoute(prime,1,config()).carrier,'gls');
  assert.match(amazonShippingInstruction(prime,config()).message,/GLS avec suivi/);
- assert.equal(amazonShippingLabelMessage(prime,config(),{hasExistingLabel:true}),null);
+ const millau={...order('12100'),...fresh,account_manager:'amazon_prime'};
+ assert.equal(chosenRoute(millau,0.5,config()).carrier,'gls');
+ assert.equal(amazonShippingLabelMessage(millau,config()),null);
  const zone={...order('91000'),...fresh,source_payload:{isPrime:true}};
  assert.equal(chosenRoute(zone,1,config()).carrier,'gofo');
  assert.equal(amazonShippingInstruction(zone,config()),null);
+ assert.equal(amazonShippingLabelMessage(zone,config()),'Amazon Prime · étiquette YT + suivi');
+ assert.equal(amazonShippingLabelMessage(zone,config(),{hasExistingLabel:true}),null);
  const old={...standard,received_at:'2026-12-04T18:53:00Z'};
  assert.equal(chosenRoute(old,8,config()).carrier,'gls');
  assert.equal(amazonShippingInstruction(old,config()),null);
