@@ -16,18 +16,41 @@ export function amountFields(amounts,reference,line){
  return out;
 }
 export async function readOrderAmounts(api,reference){let amounts;try{amounts=await api.read('bg.order.amount.query',{parentOrderSn:reference});}catch(e){if(String(e.message).includes('3000032'))throw Error('TEMU · Boutique à réautoriser dans Seller Center : accès aux montants de commande absent (3000032)');throw e;}if(amounts?.parentOrderMap?.parentOrderSn!==reference||!Array.isArray(amounts.orderList)||!amounts.orderList.length)throw Error('TEMU · Réponse montants incomplète ou incohérente');return{data:amounts,at:new Date().toISOString()};}
+// Recovered jobs written by older versions stored the estimate in amount.
+export function temuParcelCost(parcel){
+ const actual=parcel.amount!=null&&String(parcel.amount).trim()!==''&&parcel.costEstimated!==true&&Number(parcel.shippingLabelStatus)!==2;
+ if(actual)return {amount:parcel.amount,currency:parcel.currency,estimated:false};
+ const amount=parcel.estimatedAmount??(parcel.costEstimated===true?parcel.amount:null);
+ if(amount==null||String(amount).trim()==='')return null;
+ return {amount,currency:parcel.estimatedCurrencyCode||parcel.currency,estimated:true};
+}
+
 export function quoteCost(job,vat){
  const parcels=job?.result?.packageInfoResultList||[];
- if(!job?.plan&&!parcels.length)return null;let p=job.plan,source='Devis TEMU final';
- const refs=[...new Set(parcels.flatMap(p=>(p.orderSendInfoList||[]).map(l=>l.parentOrderSn)))];if(refs.length>1)throw Error('TEMU · Répartition du coût du colis groupé à renseigner');
- if(parcels.length){const seen=new Set();let sum=0;
-  for(const parcel of parcels){if(!parcel.packageSn||seen.has(parcel.packageSn))throw Error('TEMU · Colis absent ou dupliqué dans le coût d’étiquette');seen.add(parcel.packageSn);
-   const currency=parcel.estimatedCurrencyCode||parcel.currency;if(currency!=='EUR')throw Error('TEMU · Conversion du coût d’étiquette '+(currency||'sans devise')+' à renseigner');
-   const text=String(parcel.estimatedAmount??parcel.amount??'').trim().replace(/(?:EUR|€)/g,'').trim();if(!/^\d+(?:[.,]\d{1,2})?$/.test(text))throw Error('TEMU · Coût TTC du colis à renseigner');sum+=Number(text.replace(',','.'));
-  }p={amount:sum,currency:'EUR'};source='Coût étiquette TEMU';
+ let price=job?.plan,estimated=true,source='Devis TEMU final';
+ if(parcels.length){
+  const refs=[...new Set(parcels.flatMap(p=>(p.orderSendInfoList||[]).map(l=>l.parentOrderSn)))];
+  if(refs.length>1)throw Error('TEMU · Répartition du coût du colis groupé à renseigner');
+  const seen=new Set(),costs=[];
+  for(const parcel of parcels){
+   if(!parcel.packageSn||seen.has(parcel.packageSn))throw Error('TEMU · Colis absent ou dupliqué dans le coût d’étiquette');
+   seen.add(parcel.packageSn);
+   const cost=temuParcelCost(parcel);
+   if(!cost)continue;
+   if(cost.currency!=='EUR')throw Error('TEMU · Conversion du coût d’étiquette '+(cost.currency||'sans devise')+' à renseigner');
+   const amount=String(cost.amount).trim().replace(/(?:EUR|€)/g,'').trim();
+   if(!/^\d+(?:[.,]\d{1,2})?$/.test(amount))throw Error('TEMU · Coût TTC du colis à renseigner');
+   costs.push({cents:Math.round(Number(amount.replace(',','.'))*100),estimated:cost.estimated});
+  }
+  if(costs.length===parcels.length){
+   price={amount:costs.reduce((sum,cost)=>sum+cost.cents,0)/100,currency:'EUR'};
+   estimated=costs.some(cost=>cost.estimated);
+   source=estimated?'Coût étiquette TEMU estimé':'Coût réel étiquette TEMU';
+  }else if((price?.request?.sendRequestList?.length??1)!==parcels.length)price=null;
  }
- if(p.amount===null||p.amount===undefined||!Number.isFinite(Number(p.amount))||Number(p.amount)<0)throw Error('TEMU · Coût TTC de l’étiquette invalide');
- if(p.currency!=='EUR')throw Error('TEMU · Conversion du coût d’étiquette '+p.currency+' à renseigner');
+ if(!price)return null;
+ if(price.amount===null||price.amount===undefined||!Number.isFinite(Number(price.amount))||Number(price.amount)<0)throw Error('TEMU · Coût TTC de l’étiquette invalide');
+ if(price.currency!=='EUR')throw Error('TEMU · Conversion du coût d’étiquette '+price.currency+' à renseigner');
  if(!Number.isFinite(vat)||vat<0||vat>1)throw Error('TEMU · TVA de l’étiquette à renseigner');
- return{ttc:Number(p.amount),ht:Number(p.amount)/(1+vat),vat,currency:'EUR',source};
+ return {ttc:Number(price.amount),ht:Number(price.amount)/(1+vat),vat,currency:'EUR',source,estimated};
 }

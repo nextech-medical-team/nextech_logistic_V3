@@ -459,7 +459,7 @@ const server=http.createServer(async(req,res)=>{
         if(p==='/api/purchases/queue'){json(res,202,await procurement.queue(b,user));return;}
       }
     }
-    if(p==='/api/margins'&&req.method==='GET'){permitted(user,['admin','manager','operator']);json(res,200,await margins.get());return;}
+    if(p==='/api/margins'&&req.method==='GET'){permitted(user,['admin','manager','operator']);json(res,200,await margins.get({reference:url.searchParams.get('reference')?.slice(0,150)||null}));return;}
     if(p==='/api/carriers/from-bl'&&req.method==='POST'){permitted(user,['admin','manager','operator']);const b=await body(req);json(res,202,await queueLabelFromBl(db,b.id,user));return;}
     if(await labelTools({p,req,res,db,user,body,json,audit,permitted}))return;
     if(await verifyMissingOrders({p,req,res,user,permitted,body,json}))return;
