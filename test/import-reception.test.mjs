@@ -53,6 +53,17 @@ test('unmarked ERP reference prevents a second BC instead of being silently igno
  const marked={...api,request:async()=>({Orders:{data:[{id:7,status:'active',external_reference:'ORDER-1',internal_notes:'[V3:local]'}],paginatorInfo:{hasMorePages:false}}})};
  assert.equal((await recoverOrder(marked,o)).id,7);
 });
+test('TEMU Excel recovery reuses only its persisted BC ID after a fresh exact-identity read',async()=>{
+ const o={id:'temu-local',channel:'temu',reference:'PO-069-123',source_payload:{temuExcelPreparation:{jobId:'prep'}},erp_live:{bc:{id:2293774,label:'C002128538'}}};
+ let query='';
+ const api={request:async(q,v)=>{query=q;assert.deepEqual(v,{id:'2293774'});return {Order:{id:'2293774',label:'C002128538',status:'active',external_reference:o.reference}};}};
+ assert.equal((await recoverOrder(api,o)).id,'2293774');assert.match(query,/Order\(id:\$id\)/);assert.doesNotMatch(query,/Orders\(first:/);
+ for(const Order of [null,{id:'other',label:'C002128538',status:'active',external_reference:o.reference},{id:'2293774',label:'C002128538',status:'active',external_reference:'OTHER'},{id:'2293774',label:'C002128538',status:'cancelled',external_reference:o.reference}]){
+  await assert.rejects(()=>recoverOrder({request:async()=>({Order})},o),/identité ou référence Erplain/);
+ }
+ const noSavedId={...o,erp_live:{}};
+ await assert.rejects(()=>recoverOrder({request:async()=>({Orders:{data:[{id:2293774,label:'C002128538',status:'active',external_reference:o.reference}],paginatorInfo:{hasMorePages:false}}})},noSavedId),/rapprocher avant création/);
+});
 test('same reference in another proved marketplace or Shopify shop does not falsely block a new BC',async()=>{
  const candidate={id:7,status:'active',external_reference:'#1001',internal_notes:'[V3:owner]'},api={request:async()=>({Orders:{data:[candidate],paginatorInfo:{hasMorePages:false}}})};
  for(const [channel,source_payload] of [['amazon',{}],['shopify',{sourceShop:'other.myshopify.com'}]]){

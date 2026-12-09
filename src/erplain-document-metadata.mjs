@@ -16,6 +16,17 @@ export async function copyRepresentatives(source,live,directory){
 }
 export async function recoverOrder(api,o,{db}={}){if(o.channel==='tender')return tenderMetadata.recoverOrder(api,o);
  const reference=externalReference(o);
+ // TEMU Excel preparations can already carry the exact active BC read from
+ // Erplain, but that BC predates the V3 marker. Re-read this exact ID before
+ // falling back to reference search; never adopt an unmarked same-reference
+ // BC when the order has no persisted document identity.
+ const recordedTemuBc=o.channel==='temu'&&o.source_payload?.temuExcelPreparation&&o.erp_live?.bc?.id?o.erp_live.bc:null;
+ if(recordedTemuBc){
+  const result=await api.request('query V3RecoverRecordedTemuBc($id:ID!){Order(id:$id){id label status external_reference}}',{id:String(recordedTemuBc.id)});
+  const bc=result?.Order;
+  if(!bc||String(bc.id)!==String(recordedTemuBc.id)||!bc.label||recordedTemuBc.label&&bc.label!==recordedTemuBc.label||bc.external_reference!==reference||!['active','unpublished'].includes(bc.status))throw Error('BC TEMU Excel enregistré : identité ou référence Erplain à rapprocher');
+  return bc;
+ }
  const data=await api.request('query V3RecoverReference($where:QueryOrdersWhereWhereConditions){Orders(first:100,where:$where){data{id label status external_reference internal_notes} paginatorInfo{hasMorePages}}}',{where:{OR:[{column:'EXTERNAL_REFERENCE',operator:'EQ',value:'V3:'+o.id},{column:'EXTERNAL_REFERENCE',operator:'EQ',value:reference}]}});
  const orders=data?.Orders;
  if(orders?.paginatorInfo?.hasMorePages===true)throw Error('Trop de BC candidats : contrôle requis');
