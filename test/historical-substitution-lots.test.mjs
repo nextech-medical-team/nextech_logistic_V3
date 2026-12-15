@@ -16,3 +16,9 @@ test('historical replacement sends FIFO lots on the new line and preserves exist
 test('nonhistorical and reconcile-only paths do not allocate another lot',async()=>{const f=fixture();f.bc.update_stock=false;assert.equal(await historicalSubstitutionItems(f.api,f.bc,f.plan),f.plan.items);f.bc.update_stock=true;f.plan.reconcileOnly=true;assert.equal(await historicalSubstitutionItems(f.api,f.bc,f.plan),f.plan.items);assert.equal(f.calls.length,0);});
 test('lot shortage blocks before an order mutation can be sent',async()=>{const f=fixture();f.plan.items[1].quantity=20000;await assert.rejects(()=>historicalSubstitutionItems(f.api,f.bc,f.plan),/stock disponible par lot insuffisant/);assert.ok(f.calls.every(q=>q.startsWith('query ')));});
 test('an unchanged historical line cannot stand in for a missing new lot allocation',async()=>{const f=fixture();f.plan.items=await historicalSubstitutionItems(f.api,f.bc,f.plan);assert.throws(()=>verifyHistoricalSubstitutionLots({line_items:[{...f.plan.items[1],id:'old'}]},f.plan),/affectation Erplain différente/);});
+
+test('a reservation-only BC defers new lot allocation until the BL',async()=>{
+ const plan={items:[{variant:{id:'1'},location:{id:'2'},quantity:20}],historicalStockProof:{stockModel:'reservation_bc_only',reservationVerified:true,physicalDebitVerified:false}};
+ const api={request:async()=>assert.fail('A reserved BC must not fetch fresh FIFO lots')};
+ assert.deepEqual(await historicalSubstitutionItems(api,{update_stock:true,line_items:[]},plan),plan.items);
+});

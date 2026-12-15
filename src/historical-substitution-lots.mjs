@@ -3,6 +3,7 @@ import {prepareFifoStockLines,assertStockLotAssignments} from './stock-lots.mjs'
 export async function historicalSubstitutionItems(api,bc,plan){
  if(bc.update_stock!==true||plan.reconcileOnly)return plan.items;
  const originals=new Map((bc.line_items||plan.commercialBefore?.line_items||[]).map(l=>[String(l.id),l]));
+ const reservationOnly=plan.historicalStockProof?.stockModel==='reservation_bc_only'&&plan.historicalStockProof.reservationVerified===true&&plan.historicalStockProof.physicalDebitVerified===false;
  const requests=[],positions=[];const preserved=new Map();
  for(const [index,item] of plan.items.entries()){
   const prior=item.id?originals.get(String(item.id)):null;
@@ -16,9 +17,10 @@ export async function historicalSubstitutionItems(api,bc,plan){
    if(remaining!==0)throw Error('Lots historiques incomplets : rapprochement requis');
    preserved.set(index,lots);continue;
   }
+  if(reservationOnly)continue;
   positions.push(index);requests.push({variant:{id:String(line.variant.id)},location:{id:String(line.location.id)},quantity:Number(item.quantity)});
  }
- const assigned=await prepareFifoStockLines(api,requests);
+ const assigned=requests.length?await prepareFifoStockLines(api,requests):[];
  for(const [i,index] of positions.entries())if(assigned[i].batch_numbers?.length)preserved.set(index,assigned[i].batch_numbers);
  return plan.items.map((item,index)=>preserved.has(index)?{...item,batch_numbers:preserved.get(index)}:item);
 }
