@@ -73,9 +73,9 @@ export async function substitution(db,api,o,b,{apply=false,stage=async()=>{},dir
  validateSubstitution(b,apply);
  if(o.archived||o.erp_live?.bl?.id||o.erp_live?.stockDocument||/^(creating|publishing)/.test(o.erp_live?.phase||'')||(o.source_payload?.marketplacePendingCorrection&&!(o.channel==='shopify'&&o.partial_mode===true))||['shipped','delivered','in_transit','delivered_simulated'].includes(o.tracking_status))throw Error('Commande livrée, fractionnée ou modifiée : rapprochement requis avant remplacement');
  if(!o.erp_live?.bc?.id)throw Error('Créer ou retrouver le BC LIVE avant de remplacer ses produits');
- // A replacement must already be a mapped Erplain target for this manager.
- // Read only: never align the recorded BC or its prices to marketplace data.
- if(['amazon','shopify','temu','rakuten'].includes(o.channel)&&!o.source_payload?.erplainImported){
+ // Shopify order-only replacements use the Erplain SKU on the recorded BC.
+ const shopifyOrderOnly=o.channel==='shopify'&&b.scope==='order';
+ if(!shopifyOrderOnly&&['amazon','shopify','temu','rakuten'].includes(o.channel)&&!o.source_payload?.erplainImported){
   const replacementMapping=await db.query('SELECT target_sku FROM mappings WHERE channel=$1 AND target_sku=$2 LIMIT 1',[o.channel,b.replacementSku.trim()]);
   if(!replacementMapping.rows.length)throw Error('Produit de remplacement ['+b.replacementSku.trim()+'] absent du mapping du gestionnaire ['+o.channel+']. Complétez le mapping avant de remplacer le produit. BC non modifié.');
  }
@@ -156,8 +156,14 @@ export async function substitution(db,api,o,b,{apply=false,stage=async()=>{},dir
  if(plan.localCommitted){
   const attempt=await startSubstitutionAttempt(db,o,b,plan,permanent,mappingLines);
   const recoveredResult={...plan.completionResult,importDeferred:deferResume};
+  const state={...o.erp_live,equivalentAttemptId:b.requestId};
+  if(state.importBcAmounts&&state.importBcAmounts.requestId===o.erp_live.equivalentAttemptId){
+   state.importBcAmounts={...state.importBcAmounts,requestId:b.requestId};
+  }
+  const holdPreparation=deferResume||recoveredResult.temuLabelRefused===true;
   await db.transaction(async tx=>{
-   await tx.query('UPDATE orders SET resolution_pending_resume=$2 WHERE id=$1',[o.id,deferResume]);
+   await tx.query('UPDATE orders SET erp_live=$2,resolution_pending_resume=$3 WHERE id=$1',[o.id,JSON.stringify(state),holdPreparation]);
+   if(!holdPreparation)await tx.query("UPDATE erp_live_jobs SET status='pending',error=null,updated_at=now() WHERE order_id=$1 AND status='review'",[o.id]);
    await finishSubstitutionAttempt(tx,o.id,b.requestId,attempt,recoveredResult);
   });
   return recoveredResult;
