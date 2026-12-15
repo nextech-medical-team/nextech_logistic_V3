@@ -12,15 +12,14 @@ test('missing replacement mapping blocks preview and application before provider
   const api={verify:()=>assert.fail('no provider call'),request:()=>assert.fail('no provider call')};
   const o={id:'o',channel:'shopify',erp_live:{bc:{id:'11'}}};
   const before=structuredClone(o);
-  for(const scope of ['order','permanent'])for(const apply of [false,true]){
-   await assert.rejects(substitution(db,api,o,{sku:'A',replacementSku:' B ',replaceQuantity:1,replacementQuantity:1,scope,confirmEquivalent:true,verifyAndApply:true},{apply}),/absent du mapping.*shopify.*BC non modifié/);
+  for(const apply of [false,true]){
+   await assert.rejects(substitution(db,api,o,{sku:'A',replacementSku:' B ',replaceQuantity:1,replacementQuantity:1,scope:'permanent',confirmEquivalent:true,verifyAndApply:true},{apply}),/absent du mapping.*shopify.*BC non modifié/);
   }
   assert.deepEqual(o,before);
   assert.equal((await pg.query('SELECT * FROM mappings')).rows.length,2);
-  await pg.query("INSERT INTO mappings VALUES ('shopify','source','B')");
-  // Passing the guard reaches the next operational read, without modifying BC.
+  // Order-only Shopify reaches live validation with a SKU absent from the target mappings.
   const sentinel=new Error('next preparation check');
-  const guardedDb={query:async(s,p)=>s.includes('FROM mappings')?pg.query(s,p):Promise.reject(sentinel)};
+  const guardedDb={query:async(s,p)=>s.includes('FROM mappings')?assert.fail('order-only mapping gate'):Promise.reject(sentinel)};
   await assert.rejects(substitution(guardedDb,api,o,{sku:'A',replacementSku:'B',replaceQuantity:1,replacementQuantity:1,scope:'order'}),e=>e===sentinel);
  }finally{await pg.close();}
 });
