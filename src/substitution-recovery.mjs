@@ -29,8 +29,11 @@ export function recordedSubstitutionPlan(bc,b,failed,preview,order={},historical
  }
 
  if(historical){
-  if(!plan.commercialBefore||plan.commercialBefore.update_stock!==true||plan.historicalStockProof?.stockOnBc!==true||String(plan.historicalStockProof.bcId)!==String(bc?.id))return blocked();
-  verifyHistoricalStock(bc,historicalStock?.evidence);
+  const recorded=plan.historicalStockProof;
+  const reservationOnly=recorded?.stockModel==='reservation_bc_only'&&recorded.reservationVerified===true&&recorded.physicalDebitVerified===false&&recorded.stockOnBc===false;
+  if(!plan.commercialBefore||plan.commercialBefore.update_stock!==true||!reservationOnly&&recorded?.stockOnBc!==true||String(recorded?.bcId)!==String(bc?.id))return blocked();
+  const current=verifyHistoricalStock(bc,historicalStock?.evidence,{reservationOnly});
+  if(current.stockModel!==recorded.stockModel)return blocked();
   // A throttled historical replacement may have left the BC unchanged.
   // Only a fresh, exact commercial snapshot AND a reconciled stock ledger
   // permit a new preview. Applying it still requires its new fingerprint and
@@ -83,7 +86,7 @@ export async function findRecordedSubstitution(db,o,b,bc,api){
  if(failed?.status!=='review'||!sameRequest(failed.payload,b))return null;
  const preview=failed.payload.historicalPreview?{payload:failed.payload,status:'complete',result:failed.payload.historicalPreview}:(await db.query("SELECT payload,status,result FROM resolution_jobs WHERE order_id=$1 AND action='equivalent-preview' AND status='complete' AND result->>'previewFingerprint'=$2 AND created_at<=$3 ORDER BY created_at DESC LIMIT 1",[o.id,failed.payload.previewFingerprint,failed.created_at])).rows[0];
  if((partial||historical)&&(!preview||preview.status!=='complete'||preview.result?.previewFingerprint!==failed.payload.previewFingerprint))throw Error('Aperçu du remplacement '+(partial?'partiel':'historique')+' absent : rapprochement requis avant toute nouvelle écriture.');
- const historicalStock=historical?await readHistoricalStock(api,bc,{additionalVariants:(preview?.result?.commercialBefore?.line_items||[]).filter(l=>l.type==='normal').map(l=>l.variant.id)}):null;
+ const historicalStock=historical?await readHistoricalStock(api,bc,{reservationOnly:preview?.result?.historicalStockProof?.stockModel==='reservation_bc_only',additionalVariants:(preview?.result?.commercialBefore?.line_items||[]).filter(l=>l.type==='normal').map(l=>l.variant.id)}):null;
  return recordedSubstitutionPlan(bc,b,failed,preview,o,historicalStock);
 }
 
