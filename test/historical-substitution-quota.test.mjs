@@ -77,3 +77,27 @@ test('persisted incident wrapper retains historical recovery and rejects a diffe
  await db.query("UPDATE resolution_jobs SET result='{}'::jsonb WHERE id='preview'");
  await assert.rejects(findRecordedSubstitution(db,{id:'o'},f.request,f.bc,api),/Aperçu/);
 });
+
+test('a reserved BC can prepare an equivalent before its first BL', async()=>{
+ const {buildSubstitution}=await import('../src/stock-substitution.mjs');
+ const f=fixture();
+ f.bc.line_items[0].shipped_quantity=0;
+ f.stock.evidence[0].order[0].on_hand_diff=0;
+ f.stock.evidence[0].shipping=[];
+ const replacement={id:'4',sku:'NEW',active:true,product:{active:true},track_inventory:true,weight_amount:100,weight_unit:'g',tax_codes:[{id:'tax'}],stock_levels:{data:[{location:{id:'3'},available:1,on_hand:1}],paginatorInfo:{hasMorePages:false}}};
+ assert.deepEqual(buildSubstitution(f.bc,replacement,f.request,{historicalStock:f.stock}).expected,[{sku:'NEW',quantity:1}]);
+ f.bc.line_items[0].shipped_quantity=1;
+ assert.throws(()=>buildSubstitution(f.bc,replacement,f.request,{historicalStock:f.stock}),/expédition déjà commencée/);
+});
+
+test('a reserved BC can recover an unchanged throttled attempt with no shipment ledger',()=>{
+ const f=fixture();
+ f.bc.line_items[0].shipped_quantity=0;
+ f.stock.evidence[0].order[0].on_hand_diff=0;
+ f.stock.evidence[0].shipping=[];
+ f.preview.result.commercialBefore=structuredClone(f.bc);
+ f.preview.result.historicalStockProof={bcId:'1',stockModel:'reservation_bc_only',stockOnBc:false,reservationVerified:true,physicalDebitVerified:false};
+ assert.equal(recordedSubstitutionPlan(f.bc,f.request,f.failed,f.preview,{},f.stock),null);
+ f.stock.evidence[0].shipping.push({id:'prior-shipment'});
+ assert.throws(()=>recordedSubstitutionPlan(f.bc,f.request,f.failed,f.preview,{},f.stock),/mouvement existant/);
+});
