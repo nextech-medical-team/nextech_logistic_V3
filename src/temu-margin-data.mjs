@@ -27,7 +27,11 @@ export function temuParcelCost(parcel){
 
 export function quoteCost(job,vat){
  const parcels=job?.result?.packageInfoResultList||[];
- let price=job?.plan,estimated=true,source='Devis TEMU final';
+ let price=job?.plan,estimated=true,purchaseQuote=false,source='Devis TEMU final';
+ const purchasedPackages=job?.packages;
+ const acceptedPurchaseQuote=job?.attempt_id&&price&&Array.isArray(purchasedPackages)&&purchasedPackages.length===parcels.length&&
+  (price.request?.sendRequestList?.length??1)===parcels.length&&new Set(purchasedPackages).size===parcels.length&&
+  parcels.every(p=>purchasedPackages.includes(p.packageSn)&&Number(p.shippingLabelStatus)===1&&p.trackingNumber);
  if(parcels.length){
   const refs=[...new Set(parcels.flatMap(p=>(p.orderSendInfoList||[]).map(l=>l.parentOrderSn)))];
   if(refs.length>1)throw Error('TEMU · Répartition du coût du colis groupé à renseigner');
@@ -46,11 +50,14 @@ export function quoteCost(job,vat){
    price={amount:costs.reduce((sum,cost)=>sum+cost.cents,0)/100,currency:'EUR'};
    estimated=costs.some(cost=>cost.estimated);
    source=estimated?'Coût étiquette TEMU estimé':'Coût réel étiquette TEMU';
+  }else if(acceptedPurchaseQuote){
+   purchaseQuote=true;
+   source='Prix du devis accepté lors de l’achat TEMU';
   }else if((price?.request?.sendRequestList?.length??1)!==parcels.length)price=null;
  }
  if(!price)return null;
  if(price.amount===null||price.amount===undefined||!Number.isFinite(Number(price.amount))||Number(price.amount)<0)throw Error('TEMU · Coût TTC de l’étiquette invalide');
  if(price.currency!=='EUR')throw Error('TEMU · Conversion du coût d’étiquette '+price.currency+' à renseigner');
  if(!Number.isFinite(vat)||vat<0||vat>1)throw Error('TEMU · TVA de l’étiquette à renseigner');
- return {ttc:Number(price.amount),ht:Number(price.amount)/(1+vat),vat,currency:'EUR',source,estimated};
+ return {ttc:Number(price.amount),ht:Number(price.amount)/(1+vat),vat,currency:'EUR',source,estimated,purchaseQuote};
 }
