@@ -40,7 +40,7 @@ export async function createMarginsService(db,{confirmedAmazonIds=[],confirmedAm
  const orders=supplied?.orders?.filter(o=>reference==null||o.reference===reference)||(await db.query('SELECT id,reference,channel,carrier,address,source_payload,source_date,erp_live FROM orders WHERE archived=false'+(reference==null?'':' AND reference=$1')+' ORDER BY received_at DESC',reference==null?[]:[reference])).rows;
  const lines=supplied?.lines||(await db.query('SELECT l.id,l.order_id,l.source_line,l.source_sku,l.quantity,l.target_sku,l.target_quantity,l.source_payload FROM lines l JOIN orders o ON o.id=l.order_id WHERE o.archived=false'+(reference==null?'':' AND o.reference=$1'),reference==null?[]:[reference])).rows;
  const grouped=new Map();for(const l of lines){if(!grouped.has(l.order_id))grouped.set(l.order_id,[]);grouped.get(l.order_id).push(l);}
- const labelJobs=new Map((await db.query('SELECT reference,plan,result FROM temu_label_jobs'+(reference==null?'':' WHERE reference=$1'),reference==null?[]:[reference])).rows.map(j=>[j.reference,j]));
+ const labelJobs=new Map((await db.query('SELECT reference,plan,result,attempt_id,packages FROM temu_label_jobs'+(reference==null?'':' WHERE reference=$1'),reference==null?[]:[reference])).rows.map(j=>[j.reference,j]));
  const output=[];
  for(const o of orders){
   const sourceLines=grouped.get(o.id)||[];if(!['amazon','temu'].includes(o.channel)){output.push({id:o.id,reference:o.reference,channel:o.channel,status:'incomplete',issues:['Canal non couvert par le calculateur Amazon/TEMU'],lines:[]});continue;}
@@ -63,7 +63,7 @@ export async function createMarginsService(db,{confirmedAmazonIds=[],confirmedAm
 }return r;});
   const confirmedFallback=o.channel==='amazon'&&(confirmedAmazonImportsFbm||confirmedFbm.has(o.id))&&raw.some(l=>!String(l['fulfillment-channel']||'').trim());
   if(confirmedFallback)for(const l of raw)if(!String(l['fulfillment-channel']||'').trim())l['fulfillment-channel']='Merchant';
-  let transportIssue=null,transportSource=null,shippingEstimated=null;
+  let transportIssue=null,transportSource=null,shippingOrigin=null,shippingEstimated=null,shippingPurchaseQuote=false;
   const checkedAdapter={...adapters[o.channel],shipping(included,weight){
    const carrier=String(o.carrier||'').trim().toLowerCase();
    const name=carrier==='gofo'?'GOFO':['gls','gls_home','gls_shop','gls_pharma'].includes(carrier)?'GLS':null;
@@ -75,7 +75,9 @@ export async function createMarginsService(db,{confirmedAmazonIds=[],confirmedAm
      const vat=0.20;
      const cost=quoteCost(job,vat);
      if(cost){
+      shippingOrigin='temu';
       shippingEstimated=cost.estimated;
+      shippingPurchaseQuote=cost.purchaseQuote;
       transportSource=cost.source+' : '+cost.ttc.toFixed(2)+' € TTC · TVA retenue '+(cost.vat*100)+' % · '+cost.ht.toFixed(5)+' € HT';
       return cost.ht;
      }
@@ -86,6 +88,7 @@ export async function createMarginsService(db,{confirmedAmazonIds=[],confirmedAm
     if(included.some(l=>l.country!==country))return fail('Pays contradictoires pour l’estimation TEMU');
     const quote=context.transport(country,weight,{});
     if(!Number.isFinite(quote?.price)||quote.price<0)return fail('Tarif estimé TEMU indisponible dans le calculateur pour '+country+' / '+weight+' kg');
+    shippingOrigin='calculator';
     shippingEstimated=true;
     transportSource='Estimation TEMU · calculateur publié · '+country+' · '+quote.name+' · '+weight+' kg · '+quote.price.toLocaleString('fr-FR',{maximumFractionDigits:5})+' € HT (coût d’étiquette non rapproché)';
     return quote.price;
@@ -98,6 +101,7 @@ export async function createMarginsService(db,{confirmedAmazonIds=[],confirmedAm
    if(o.channel==='amazon')price=(snapshot.context[name.toLowerCase()]||[]).find(row=>Number(row[0])>=weight)?.[2]??null;
    else {const grid=snapshot.transportGrids[name+' France']||[];const row=grid.find(row=>{const v=Object.values(row);return name==='GLS'?Number(v[0])>=weight:weight>=Number(v[0])&&weight<=Number(v[1]);});price=row?context.num(Object.values(row).at(-1),null):null;}
    if(!Number.isFinite(price)||price<0)return fail('Tarif '+name+' indisponible pour '+weight+' kg');
+   shippingOrigin='calculator';
    transportSource=name+' retenu dans V3 ('+carrier+') · poids calculateur '+weight+' kg · tarif publié '+price.toLocaleString('fr-FR',{maximumFractionDigits:5})+' € HT';
    return price;
   },find(l){const found=adapters[o.channel].find(l);const v3=sourceLines.find(x=>x.id===l.id);
@@ -124,7 +128,7 @@ export async function createMarginsService(db,{confirmedAmazonIds=[],confirmedAm
   const missingFulfillment=o.channel==='amazon'&&raw.some(l=>!String(l['fulfillment-channel']||'').trim());
   r.issues=(r.issues||[]).map(message=>missingFulfillment&&message==='Coûts disponibles uniquement pour Amazon France expédié par le vendeur'?'Mode d’expédition Amazon absent du fichier : confirmer FBM ou FBA':message.startsWith('Coût de livraison HT manquant')?(transportIssue||'Livraison HT non calculable avec le profil disponible'):message);
   if(o.channel==='temu'){r.issues=[...new Set([...(r.issues||[]).map(m=>m==='Montant de vente absent ou invalide'?(o.source_payload?.temuAmountsError?.message||'TEMU · Prix de vente à récupérer par API'):m),...amountIssues])];if(r.issues.length)r.complete=false;}
-  output.push({id:o.id,reference:o.reference,channel:o.channel,status:r.complete?(r.profit<0?'negative':r.profit>0?'positive':'zero'):'incomplete',profit:r.profit??null,markup:r.markup??null,margin:r.marginTotalReceipts??null,revenue:r.revenue??null,credit:r.credit??null,totalReceipts:r.totalReceipts??null,purchase:r.purchase??null,supplierShipping:r.supplierShipping??null,shipping:r.shipping??null,fees:r.fees??null,other:r.other??null,totalCosts:r.totalCosts??null,calculatorUsed:r.complete,shippingEstimated,shippingSource:r.shippingSource,creditSource:r.creditSource,issues:r.issues||[],warnings:r.warnings||[],lines:(r.lines||[]).map(l=>({sku:l.sku,product:l.product,quantity:l.q,profit:l.profit??null,revenue:l.revenue??null,purchase:l.purchase??null,shipping:l.shipping??null,fees:l.allocatedFees??null,issues:l.issues||[]}))});
+  output.push({id:o.id,reference:o.reference,channel:o.channel,status:r.complete?(r.profit<0?'negative':r.profit>0?'positive':'zero'):'incomplete',profit:r.profit??null,markup:r.markup??null,margin:r.marginTotalReceipts??null,revenue:r.revenue??null,credit:r.credit??null,totalReceipts:r.totalReceipts??null,purchase:r.purchase??null,supplierShipping:r.supplierShipping??null,shipping:r.shipping??null,fees:r.fees??null,other:r.other??null,totalCosts:r.totalCosts??null,calculatorUsed:r.complete,shippingOrigin,shippingEstimated,shippingPurchaseQuote,shippingSource:r.shippingSource,creditSource:r.creditSource,issues:r.issues||[],warnings:r.warnings||[],lines:(r.lines||[]).map(l=>({sku:l.sku,product:l.product,quantity:l.q,profit:l.profit??null,revenue:l.revenue??null,purchase:l.purchase??null,shipping:l.shipping??null,fees:l.allocatedFees??null,issues:l.issues||[]}))});
  }
  return {source:{url:snapshot.url,version:snapshot.version,capturedAt:snapshot.capturedAt},calculatedAt,rows:output};
  }

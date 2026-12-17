@@ -35,21 +35,20 @@ test('TEMU host on delivered row with absent margin settles without stale loadin
 test('TEMU margin shows the calculator and refreshes a single order at its real label cost',async({page})=>{
  await fixture(page,{delivered:false,status:'positive'});
  await page.evaluate(async()=>{
-  const reading=fixtureRows[0];Object.assign(reading,{channel:'temu',calculatorUsed:true,shippingEstimated:true});
+  const reading=fixtureRows[0];Object.assign(reading,{channel:'temu',calculatorUsed:true,shippingOrigin:'calculator',shippingEstimated:true});
   window.api=async url=>{
    if(url==='/api/margins')return {available:false,reason:'Synthetic fixture',calculatedAt:'2026-12-09T10:00:00Z',rows:[{...reading}]};
-   if(url==='/api/margins?reference=PERFORMANCE-TEST')return {available:false,reason:'Synthetic fixture',calculatedAt:'2026-12-09T10:01:00Z',rows:[{...reading,profit:8,shippingEstimated:false}]};
+   if(url==='/api/margins?reference=PERFORMANCE-TEST')return {available:false,reason:'Synthetic fixture',calculatedAt:'2026-12-09T10:01:00Z',rows:[{...reading,profit:8,shippingOrigin:'temu',shippingEstimated:false}]};
    throw Error('Unexpected request '+url);
   };
   await V3Margins.refresh();
  });
  const chip=page.locator('[data-margin-chip]');
- await expect(chip).toContainText('Marge calculée avec le calculateur V3');
- await expect(chip).toContainText('Coût TEMU estimé');
+ await expect(chip).toContainText('Livraison estimée par le calculateur V3');
  await chip.click();
  await page.getByRole('button',{name:'Actualiser le calcul'}).click();
- await expect(page.locator('#margin-state')).toHaveText('Marge calculée avec le calculateur V3 · Coût réel TEMU');
- await expect(chip).toContainText('Coût réel TEMU');
+ await expect(page.locator('#margin-state')).toHaveText('Livraison · prix réel depuis TEMU');
+ await expect(chip).toContainText('Livraison · prix réel depuis TEMU');
  await page.evaluate(()=>V3Margins.refresh());
- await expect(chip).toContainText('Coût réel TEMU');
+ await expect(chip).toContainText('Livraison · prix réel depuis TEMU');
 });

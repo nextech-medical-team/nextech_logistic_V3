@@ -18,11 +18,10 @@ function positionCountryMargins(){
  }
 }
 function marginBasis(row){
- if(!row?.calculatorUsed)return [];
- const notes=['Marge calculée avec le calculateur V3'];
- if(row.shippingEstimated===true)notes.push('Coût TEMU estimé');
- if(row.shippingEstimated===false)notes.push('Coût réel TEMU');
- return notes;
+ if(row?.shippingOrigin==='calculator')return ['Livraison estimée par le calculateur V3'];
+ if(row?.shippingPurchaseQuote)return ['Livraison · prix du devis accepté à l’achat TEMU'];
+ if(row?.shippingOrigin==='temu')return [row.shippingEstimated===false?'Livraison · prix réel depuis TEMU':'Livraison · tarif estimé depuis TEMU'];
+ return [];
 }
 function paintMarginChip(target,r,id){
  let chip=target.querySelector('[data-margin-chip]');

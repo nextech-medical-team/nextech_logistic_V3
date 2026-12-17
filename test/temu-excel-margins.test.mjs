@@ -15,22 +15,44 @@ test('existing calculator uses Excel seller revenue, contribution once, catalogu
  const f=fixture();f.line.source_payload.excel["Taxe d'expédition"]='0.40 EUR';
  const service=await createMarginsService(f.db,f.options),result=(await service.get({fresh:true})).rows[0];
  assert.deepEqual(result.issues,[]);assert.equal(result.status,'positive');
- assert.equal(result.revenue,18);assert.equal(result.purchase,12);assert.equal(result.supplierShipping,2);assert.equal(result.shipping,5);assert.equal(result.credit,2);assert.equal(result.profit,1);assert.match(result.shippingSource,/Devis TEMU/);
+ assert.equal(result.revenue,18);assert.equal(result.purchase,12);assert.equal(result.supplierShipping,2);assert.equal(result.shipping,5);assert.equal(result.credit,2);assert.equal(result.profit,1);assert.match(result.shippingSource,/Devis TEMU/);assert.equal(result.shippingOrigin,'temu');
  f.job.plan.amount=12;const updated=(await service.get({fresh:true})).rows[0];assert.equal(updated.profit,-4);assert.equal(updated.status,'negative');
  f.job.result={packageInfoResultList:[{packageSn:'PK-1',estimatedAmount:3,estimatedCurrencyCode:'EUR',orderSendInfoList:[{parentOrderSn:f.order.reference}]}]};
  const estimated=(await service.get()).rows[0];
- assert.equal(estimated.shipping,2.5);assert.equal(estimated.shippingEstimated,true);
+ assert.equal(estimated.shipping,2.5);assert.equal(estimated.shippingEstimated,true);assert.equal(estimated.shippingOrigin,'temu');
  assert.equal(estimated.calculatorUsed,true);assert.match(estimated.shippingSource,/Coût étiquette TEMU estimé/);
  Object.assign(f.job.result.packageInfoResultList[0],{amount:4.8,currency:'EUR',costEstimated:false});
  const paid=(await service.get({reference:f.order.reference})).rows[0];
- assert.equal(paid.shipping,4);assert.equal(paid.shippingEstimated,false);
+ assert.equal(paid.shipping,4);assert.equal(paid.shippingEstimated,false);assert.equal(paid.shippingOrigin,'temu');
  assert.equal(paid.calculatorUsed,true);assert.match(paid.shippingSource,/Coût réel étiquette TEMU/);
  assert.equal(paid.profit,2);
  f.job.plan=null;
  f.job.result.packageInfoResultList=[{packageSn:'PK-1',orderSendInfoList:[{parentOrderSn:f.order.reference}]}];
  const pdfOnly=(await service.get({reference:f.order.reference})).rows[0];
- assert.equal(pdfOnly.shipping,5);assert.equal(pdfOnly.shippingEstimated,true);
+ assert.equal(pdfOnly.shipping,5);assert.equal(pdfOnly.shippingEstimated,true);assert.equal(pdfOnly.shippingOrigin,'calculator');
  assert.match(pdfOnly.shippingSource,/Estimation TEMU/);
+});
+test('TEMU parcel price takes priority over an accepted purchase quote',async()=>{
+ const f=fixture();
+ Object.assign(f.job,{attempt_id:'attempt',packages:['PK-1'],result:{packageInfoResultList:[{
+  packageSn:'PK-1',trackingNumber:'tracking',shippingLabelStatus:1,estimatedCurrencyCode:'EUR',
+  orderSendInfoList:[{parentOrderSn:f.order.reference}]
+ }]}});
+ const service=await createMarginsService(f.db,f.options);
+ const accepted=(await service.get({fresh:true})).rows[0];
+ assert.equal(accepted.shipping,5);
+ assert.equal(accepted.shippingOrigin,'temu');
+ assert.equal(accepted.shippingPurchaseQuote,true);
+ f.job.result.packageInfoResultList[0].estimatedAmount=2.67;
+ const parcel=(await service.get({fresh:true})).rows[0];
+ assert.equal(parcel.shipping,2.225);
+ assert.equal(parcel.shippingEstimated,true);
+ assert.equal(parcel.shippingPurchaseQuote,false);
+ Object.assign(f.job.result.packageInfoResultList[0],{amount:4.8,currency:'EUR',costEstimated:false});
+ const charged=(await service.get({fresh:true})).rows[0];
+ assert.equal(charged.shipping,4);
+ assert.equal(charged.shippingEstimated,false);
+ assert.equal(charged.shippingPurchaseQuote,false);
 });
 test('Excel margin follows destination VAT rather than the retail tax in the report',async()=>{
  const f=fixture();f.order.address.country='SK';f.line.source_payload.excel["Taxe d'expédition"]='0.40 EUR';
