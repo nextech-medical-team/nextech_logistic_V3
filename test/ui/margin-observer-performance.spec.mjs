@@ -44,11 +44,11 @@ test('TEMU margin shows the calculator and refreshes a single order at its real 
   await V3Margins.refresh();
  });
  const chip=page.locator('[data-margin-chip]');
- await expect(chip).toContainText('Livraison estimée par le calculateur V3');
+ await expect(chip).toContainText('Livraison calculée par le calculateur V3');
  await chip.click();
  await page.getByRole('button',{name:'Actualiser le calcul'}).click();
- await expect(page.locator('#margin-state')).toHaveText('Livraison · prix réel depuis TEMU');
- await expect(chip).toContainText('Livraison · prix réel depuis TEMU');
+ await expect(page.locator('#margin-state')).toHaveText('Livraison calculée par TEMU');
+ await expect(chip).toContainText('Livraison calculée par TEMU');
  await page.evaluate(()=>V3Margins.refresh());
- await expect(chip).toContainText('Livraison · prix réel depuis TEMU');
+ await expect(chip).toContainText('Livraison calculée par TEMU');
 });

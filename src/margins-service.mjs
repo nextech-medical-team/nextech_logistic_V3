@@ -123,7 +123,6 @@ export async function createMarginsService(db,{confirmedAmazonIds=[],confirmedAm
   if(transportSource)r.shippingSource=transportSource;
   if(o.source_payload?.origin==='temu_excel')r.warnings=[...(r.warnings||[]),'Ventes et contribution issues du rapport Excel TEMU ; coûts du calculateur publié.'];
   if(o.channel==='temu'&&sourceLines.some(l=>l.source_payload?.puht!=null))r.warnings=[...(r.warnings||[]),'Ventes API : prix unitaire HT importé × quantité de la ligne, dans la devise d’origine.'];
-  if(o.channel==='temu'&&shippingEstimated===true)r.warnings=[...(r.warnings||[]),'Marge estimée selon le calculateur publié ; le coût de l’étiquette TEMU reste à rapprocher.'];
   if(confirmedFallback)r.warnings=[...(r.warnings||[]),'Expédition FBM confirmée par l’utilisateur pour cette commande.'];
   const missingFulfillment=o.channel==='amazon'&&raw.some(l=>!String(l['fulfillment-channel']||'').trim());
   r.issues=(r.issues||[]).map(message=>missingFulfillment&&message==='Coûts disponibles uniquement pour Amazon France expédié par le vendeur'?'Mode d’expédition Amazon absent du fichier : confirmer FBM ou FBA':message.startsWith('Coût de livraison HT manquant')?(transportIssue||'Livraison HT non calculable avec le profil disponible'):message);
