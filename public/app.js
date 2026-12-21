@@ -61,7 +61,7 @@ const $=id=>document.getElementById(id);
 
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-let orderRequestVersion=0;
+let orderRequestVersion=0,activeOrderRead=null,quietOrderRead=null;
 
 let preparedOrderResponse=null,orderRenderData=null;
 let preservedOrderRows=new Set();
@@ -110,15 +110,16 @@ function restoreSelectedOrderReference(saved){
 
 async function refreshOrdersQuietly(){
 
- if(backgroundOrdersBusy||!lastOrdersQuery||document.querySelector('dialog[open],[data-inline-editing],details.compact-filter[open]')||orderTextSelectionBlocksRefresh())return false;
+ if(backgroundOrdersBusy||activeOrderRead||!lastOrdersQuery||document.querySelector('dialog[open],[data-inline-editing],details.compact-filter[open]')||orderTextSelectionBlocksRefresh())return false;
 
  backgroundOrdersBusy=true;const query=lastOrdersQuery,version=orderRequestVersion;
+ const read=new AbortController();quietOrderRead=read;const options={signal:read.signal};
 
- try{const r=await api('/api/orders?'+query);if(currentView!=='orders'||version!==orderRequestVersion||query!==lastOrdersQuery)return;
+ try{const r=await api('/api/orders?'+query,undefined,options);if(currentView!=='orders'||version!==orderRequestVersion||query!==lastOrdersQuery)return;
 
  const ids=r.rows.map(o=>o.id);
 
- const [partial,diagnostics]=ids.length?await Promise.all([api('/api/partial/visible',{ids}),api('/api/erplain-refresh/diagnostics?ids='+encodeURIComponent(ids.join(',')))]):[{rows:[]},{rows:[]}];
+ const [partial,diagnostics]=ids.length?await Promise.all([api('/api/partial/visible',{ids},options),api('/api/erplain-refresh/diagnostics?ids='+encodeURIComponent(ids.join(',')),undefined,options)]):[{rows:[]},{rows:[]}];
 
  if(version!==orderRequestVersion||currentView!=='orders'||document.querySelector('dialog[open],[data-inline-editing],details.compact-filter[open]')||orderTextSelectionBlocksRefresh())return;
 
@@ -126,7 +127,8 @@ async function refreshOrdersQuietly(){
 
  return true;
 
- }finally{preparedOrderResponse=null;backgroundOrdersBusy=false;}
+ }catch(error){if(!read.signal.aborted)throw error;return false;}
+ finally{quietOrderRead=null;preparedOrderResponse=null;backgroundOrdersBusy=false;}
 
 }
 
@@ -140,7 +142,9 @@ async function api(url,data,options={}){
 
  let r,text;const duration=Number(options?.timeoutMs),timeoutMs=!data&&Number.isFinite(duration)&&duration>0?Math.min(duration,120000):0;const controller=timeoutMs?new AbortController():null;let deadline;if(controller)deadline=setTimeout(()=>controller.abort(),timeoutMs);
 
- try{r=await fetch(url,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:(controller?{signal:controller.signal}:{}));text=await r.text();}
+ const signal=options.signal&&controller?AbortSignal.any([options.signal,controller.signal]):options.signal||controller?.signal;
+ const request=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
+ try{r=await fetch(url,{...request,signal});text=await r.text();}
 
  catch{if(controller?.signal.aborted)throw Object.assign(new Error('La lecture du statut a dépassé le délai. Le traitement enregistré reste à vérifier ; aucune nouvelle opération n’a été soumise.'),{code:'API_READ_TIMEOUT',retryable:true});throw Object.assign(new Error('Connexion à V3 interrompue. Le résultat de la demande doit être vérifié.'),{code:'API_NETWORK_ERROR',retryable:true});}finally{if(deadline)clearTimeout(deadline);}
 
@@ -187,10 +191,13 @@ function orderFilterParams(requestedPage=1){
 async function orders(){
 
  if((document.querySelector('[data-inline-editing]')||orderRowTextSelectionBlocksRefresh()))return;const requestVersion=++orderRequestVersion;
-
  const params=orderFilterParams(page);const packet=preparedOrderResponse?.query===params.toString()?preparedOrderResponse:null;preparedOrderResponse=null;
+ activeOrderRead?.abort();
+ if(!packet)quietOrderRead?.abort();
+ const read=new AbortController();activeOrderRead=read;const options={signal:read.signal};
+ try{
 
- const r=packet?.r||await api('/api/orders?'+params);
+ const r=packet?.r||await api('/api/orders?'+params,undefined,options);
 
  const ids=r.rows.map(o=>o.id);
 
@@ -198,12 +205,12 @@ async function orders(){
 
  const [partial,diagnostics,processing]=await Promise.all([
 
- packet?.partial||(ids.length?api('/api/partial/visible',{ids}):Promise.resolve({rows:[]})),
+ packet?.partial||(ids.length?api('/api/partial/visible',{ids},options):Promise.resolve({rows:[]})),
 
- packet?.diagnostics||(ids.length?api('/api/erplain-refresh/diagnostics?ids='+encodeURIComponent(ids.join(','))):Promise.resolve({rows:[]})),
+ packet?.diagnostics||(ids.length?api('/api/erplain-refresh/diagnostics?ids='+encodeURIComponent(ids.join(',')),undefined,options):Promise.resolve({rows:[]})),
 
  // Keep the current table visible until its processing blocks are ready too.
- ids.length&&window.V3OrderProcessing?window.V3OrderProcessing.read(ids).catch(error=>({ids,error:error.message})):null
+ ids.length&&window.V3OrderProcessing?window.V3OrderProcessing.read(ids,options).catch(error=>({ids,error:error.message})):null
 
  ]);
 
@@ -225,6 +232,8 @@ async function orders(){
  $('order-rows').querySelectorAll('[data-id]').forEach(e=>e.onchange=()=>{e.checked?selected.add(e.dataset.id):selected.delete(e.dataset.id);selection();});$('select-all').checked=false;selection();
 
  restoreSelectedOrderReference(referenceSelection);
+ }catch(error){if(!read.signal.aborted)throw error;}
+ finally{if(activeOrderRead===read)activeOrderRead=null;}
 
 }
 
@@ -236,7 +245,7 @@ async function users(){const r=await api('/api/users');$('user-rows').innerHTML=
 
 async function audit(){const r=await api('/api/audit');$('audit-rows').innerHTML=r.rows.map(a=>`<tr><td>${esc(new Date(a.created_at).toLocaleString('fr-FR'))}</td><td>${esc(a.user_email)}</td><td>${esc(a.action)}</td><td>${esc(JSON.stringify(a.detail))}</td></tr>`).join('');}
 
-async function show(view){currentView=view;document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-'+view);document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('title').textContent=({orders:'Commandes',imports:'Imports','import-shopify':'Import Shopify',mappings:'Correspondances SKU','negative-stocks':'Stocks négatifs',products:'Poids produits',connections:'Connexions',users:'Équipe',audit:'Journal des actions'})[view];try{if(view==='orders')await Promise.all([stats(),orders()]);if(view==='products')await products();if(view==='mappings')await mappings();if(view==='users')await users();if(view==='audit')await audit();if(view==='connections')await Promise.all([catalogStatus(),refreshErplainProgress()]);}catch(e){flash(e,true);}}
+async function show(view){if(view!=='orders'){activeOrderRead?.abort();quietOrderRead?.abort();}currentView=view;document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-'+view);document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('title').textContent=({orders:'Commandes',imports:'Imports','import-shopify':'Import Shopify',mappings:'Correspondances SKU','negative-stocks':'Stocks négatifs',products:'Poids produits',connections:'Connexions',users:'Équipe',audit:'Journal des actions'})[view];try{if(view==='orders')await Promise.all([stats(),orders()]);if(view==='products')await products();if(view==='mappings')await mappings();if(view==='users')await users();if(view==='audit')await audit();if(view==='connections')await Promise.all([catalogStatus(),refreshErplainProgress()]);}catch(e){flash(e,true);}}
 
 // Persist the active workspace module across reloads, scoped to each signed-in user.
 let workspaceNavigationReady=false;
