@@ -38,6 +38,7 @@ export function assertWholeTemuPackage(order,originals,result,packageSn){
 }
 export function temuPreparationLines(order,lines,result,packageSn){
  if(order?.erp_live?.equivalentOriginalLines){
+  if(!order.partial_mode&&order.erp_live.equivalentRefreshedAt&&!order.erp_live.verifiedAt)throw Error('La mise à jour du BL Erplain doit être confirmée avant d’imprimer l’étiquette TEMU.');
   assertWholeTemuPackage(order,order.erp_live.equivalentOriginalLines,result,packageSn);
   const items=new Map();for(const l of lines){if(!l.target_sku||!positive(l.target_quantity))throw Error('SKU et quantité équivalents à vérifier');items.set(l.target_sku,(items.get(l.target_sku)||0)+Number(l.target_quantity));}
   if(!items.size)throw Error('Articles équivalents absents');
@@ -142,7 +143,12 @@ export async function currentTemuPdf(db,bytes,reference,packageSn){
  if(refs.length>1&&!refs.includes(reference))throw Error('Colis TEMU d’une autre commande');
  const grouped=refs.length>1?(await db.query("SELECT * FROM orders WHERE channel='temu' AND reference=ANY($1::text[])",[refs])).rows:[order];
  const notes=temuBlReferences(grouped);
- const saved=await savedSkuCopy(db,bytes,'temu:'+reference+':'+packageSn);if(saved)return addTemuBlNumbers(saved,notes);
+ // The preserved edition predates the equivalent. Rebuild only V3's
+ // preparation footer from the confirmed replacement lines and carrier PDF.
+ if(!grouped.some(o=>!o.partial_mode&&o.erp_live?.equivalentOriginalLines)){
+  const saved=await savedSkuCopy(db,bytes,'temu:'+reference+':'+packageSn);
+  if(saved)return addTemuBlNumbers(saved,notes);
+ }
  const lines=(await db.query('SELECT l.*,m.target_sku AS mapped_sku,m.source_qty,m.target_qty FROM lines l LEFT JOIN mappings m ON m.channel=$2 AND m.source_sku=l.source_sku WHERE l.order_id=$1 ORDER BY l.source_line,l.id',[order.id,'temu'])).rows;
  if(refs.length<2){
   const missing=missingTemuPdfLines(order,lines,order.label_result,packageSn);
