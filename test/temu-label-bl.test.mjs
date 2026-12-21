@@ -101,6 +101,21 @@ test('served TEMU labels use the correct parent, grouped and partial BL while ke
   await e.query("UPDATE label_sku_copies SET pdf=$1 WHERE id='copy'",[served]);assert.deepEqual(await currentTemuPdf(db,raw,ref,'PK-1'),served);
   await e.exec('DELETE FROM label_sku_copies');
  });
+ await t.test('an existing TEMU label prints the current equivalent and BL instead of its preserved SKU copy',async()=>{
+  const old=await currentTemuPdf(db,raw,ref,'PK-1');
+  await e.query("INSERT INTO label_sku_copies(id,document_key,order_id,source_hash,context_hash,before_pdf,pdf,replacements,user_email) VALUES('old',$1,'o1',$2,'old',$3,$4,'[]','test@example.invalid')",['preserved:temu:'+ref+':PK-1',digest(raw),raw,old]);
+  await e.query('UPDATE orders SET erp_live=$2 WHERE id=$1',['o1',JSON.stringify({bl:{id:'103',label:'SHO00000003',status:'ready_to_ship'},equivalentOriginalLines:[{source_line:'o1-item',quantity:1}]})]);
+  await e.query("UPDATE lines SET target_sku='EQUIVALENT',target_quantity=25 WHERE order_id='o1'");
+  await e.query(`UPDATE orders SET erp_live=erp_live||'{"equivalentRefreshedAt":"2026-12-21T00:00:00Z"}'::jsonb WHERE id='o1'`);
+  await assert.rejects(()=>currentTemuPdf(db,raw,ref,'PK-1'),/mise à jour du BL/);
+  await e.query(`UPDATE orders SET erp_live=erp_live||'{"verifiedAt":"2026-12-21T00:01:00Z"}'::jsonb WHERE id='o1'`);
+  const served=await currentTemuPdf(db,raw,ref,'PK-1'),text=await texts(served);
+  assert(text.includes('EQUIVALENT (25)'));
+  assert(text.some(x=>x.includes('SHO00000003')));
+  assert(!text.some(x=>x.includes('SKU-o1')||x.includes('SHO00000001')));
+  await e.exec("DELETE FROM label_sku_copies; UPDATE lines SET target_sku=source_sku,target_quantity=50 WHERE order_id='o1'");
+  await e.query('UPDATE orders SET erp_live=$2 WHERE id=$1',['o1',JSON.stringify({bl:{id:'101',label:'SHO00000001',status:'ready_to_ship'}})]);
+ });
  await t.test('shared parcel prints both BL numbers with their matching references',async()=>{
   await e.query('UPDATE temu_label_jobs SET result=$2 WHERE reference=$1',[ref,JSON.stringify({packageInfoResultList:[{...parcel.packageInfoResultList[0],orderSendInfoList:[...parcel.packageInfoResultList[0].orderSendInfoList,{parentOrderSn:other,orderSn:'o2-item',quantity:1}]}]})]);
   const text=await texts(await currentTemuPdf(db,raw,ref,'PK-1'));

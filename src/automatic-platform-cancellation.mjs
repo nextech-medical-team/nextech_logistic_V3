@@ -12,16 +12,37 @@ export function cancellationSchedule(now=new Date(),timeZone='Europe/Paris'){
 }
 
 // One persisted step per tick; restarting resumes the report before starting a new day.
-export function automaticPlatformCancellation(db,reports,{now=()=>new Date(),timeZone='Europe/Paris',shouldStop=()=>false}={}){
+export function automaticPlatformCancellation(db,reports,{now=()=>new Date(),timeZone='Europe/Paris',shouldStop=()=>false,applyObservedTemu}={}){
  const user={email:'automatic-platform-cancellation@system',role:'operator'};
- let running=false;
+ let running=false,nextObservationAt=0;
  const allowed=async()=>!shouldStop()&&(await taskControls(db))['platform-cancellation']&&!shouldStop();
  return {async run(){
   if(running||shouldStop())return;
   running=true;
   try{
    if(!await allowed())return;
-   const schedule=cancellationSchedule(now(),timeZone);
+   const time=now();
+   if(applyObservedTemu&&time.getTime()>=nextObservationAt){
+    nextObservationAt=time.getTime()+60_000;
+    const retryBefore=new Date(time.getTime()-6*60*60*1000).toISOString();
+    const candidate=(await db.query(`WITH candidate AS (
+     SELECT id FROM orders
+     WHERE channel='temu' AND archived=false
+       AND source_payload->'platformCancellationObservation'->>'source'='temu_direct'
+       AND source_payload->'platformCancellationObservation'->>'status'='3'
+       AND source_payload->'platformCancellationObservation'->>'reference'=reference
+       AND coalesce(source_payload->>'automaticTemuCancellationAttemptAt','')<$1
+       AND (label_status IS DISTINCT FROM 'cancelled' OR
+         (erp_live->'bc'->>'id' IS NOT NULL AND
+          suspension->'erplainCancellation'->>'status' IS DISTINCT FROM 'complete'))
+     ORDER BY source_payload->'platformCancellationObservation'->>'observedAt',id
+     LIMIT 1 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE orders o SET source_payload=jsonb_set(o.source_payload,'{automaticTemuCancellationAttemptAt}',to_jsonb($2::text))
+    FROM candidate WHERE o.id=candidate.id RETURNING o.id`,[retryBefore,time.toISOString()])).rows[0];
+    if(candidate&&await allowed())await applyObservedTemu({id:candidate.id,channels:['temu']},user);
+   }
+   const schedule=cancellationSchedule(time,timeZone);
    let job=(await db.query("SELECT * FROM automatic_platform_cancellation WHERE phase<>'complete' ORDER BY day LIMIT 1")).rows[0];
    if(!job&&schedule.due){
     await db.query('INSERT INTO automatic_platform_cancellation(day) VALUES($1) ON CONFLICT DO NOTHING',[schedule.day]);
