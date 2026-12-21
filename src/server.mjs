@@ -152,7 +152,8 @@ await db.withLocks(['schema'],()=>initializeOrderSuspension(db));
 await db.withLocks(['schema'],()=>initializeProblemDeferral(db));
 const deferralService=problemDeferralService(db);
 const suspensionService=orderSuspensionService(db,erplainAccount(directory,'live'));
-const platformCancellationRefresh=platformCancellationReports(db,manualPlatformCancellation(db,directory,suspensionService));
+const platformCancellationService=manualPlatformCancellation(db,directory,suspensionService);
+const platformCancellationRefresh=platformCancellationReports(db,platformCancellationService);
 configureApiBudget(db);configureShipmentLocks(db);const cachedOrderSummary=orderSummaryCache(db);
 await db.withLocks(['schema'],()=>initializeTrackingSync(db));
 if(config.background)await db.query("UPDATE tracking_sync_runs SET status='interrupted',finished_at=now(),error='Serveur redémarré : les résultats déjà reçus sont conservés. Relancez la synchronisation.' WHERE status='running'");
@@ -161,7 +162,7 @@ const runtime=createRuntime(db,{role:config.role});await runtime.start();
 await db.withLocks(['schema'],()=>initializeOrderRecheckMonitor(db,{afterPublication:config.background}));
 let taskSequence=0;
 function backgroundInterval(fn,ms,name){return config.background?runtime.schedule(name||'background-'+(++taskSequence),fn,ms):{unref(){}};}
-const automaticCancellations=automaticPlatformCancellation(db,platformCancellationRefresh,{timeZone:process.env.PLATFORM_CANCELLATION_TIMEZONE||'Europe/Paris',shouldStop:()=>runtime.stopping});
+const automaticCancellations=automaticPlatformCancellation(db,platformCancellationRefresh,{timeZone:process.env.PLATFORM_CANCELLATION_TIMEZONE||'Europe/Paris',shouldStop:()=>runtime.stopping,applyObservedTemu:platformCancellationService.apply});
 backgroundInterval(()=>automaticCancellations.run(),1000,'platform-cancellation');
 const statusSync=trackingSyncService(db,process.env.CREDENTIALS_DIR||directory,{shouldStop:()=>runtime.stopping});
 backgroundInterval(()=>statusSync.run(),1000,'tracking-sync');

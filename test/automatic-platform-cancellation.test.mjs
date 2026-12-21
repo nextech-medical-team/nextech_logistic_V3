@@ -104,3 +104,22 @@ test('archived row is retained for review while the next row and day complete',a
   assert.equal((await db.query('SELECT phase FROM automatic_platform_cancellation')).rows[0].phase,'complete');
  }finally{await db.close();}
 });
+
+test('confirmed TEMU observations are sent to the guarded application before the daily scan',async()=>{
+ const db=new PGlite();
+ try{
+  await initializeControls(db);await initializeAutomaticPlatformCancellation(db);
+  await db.exec("CREATE TABLE orders(id text PRIMARY KEY,channel text,archived boolean,reference text,label_status text,erp_live jsonb,suspension jsonb,source_payload jsonb)");
+  const observation={source:'temu_direct',status:3,reference:'PO-069-1',observedAt:'2026-12-21T05:00:00Z'};
+  await db.query("INSERT INTO orders VALUES('a','temu',false,'PO-069-1','pending',null,null,$1),('other','shopify',false,'PO-069-1','pending',null,null,$1)",[JSON.stringify({platformCancellationObservation:observation})]);
+  let date=new Date('2026-12-21T06:00:00Z'),calls=0;
+  const make=()=>automaticPlatformCancellation(db,{next:async()=>assert.fail('Too early for the daily scan')},{now:()=>date,applyObservedTemu:async(input,user)=>{
+   assert.deepEqual(input,{id:'a',channels:['temu']});assert.equal(user.role,'operator');calls++;
+  }});
+  await make().run();assert.equal(calls,1);
+  date=new Date('2026-12-21T06:01:00Z');await make().run();assert.equal(calls,1);
+  await automaticCancellationControl(db,{enabled:false},{role:'admin',email:'admin@example.test'});
+  await db.exec("UPDATE orders SET source_payload=source_payload-'automaticTemuCancellationAttemptAt'");
+  await make().run();assert.equal(calls,1);
+ }finally{await db.close();}
+});
