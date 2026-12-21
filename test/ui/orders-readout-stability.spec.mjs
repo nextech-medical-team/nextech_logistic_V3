@@ -32,3 +32,31 @@ test('a late processing response cannot replace a newer observation',async({page
  await page.evaluate(async()=>{const old=window.V3OrderProcessing.read(['A','B']);await new Promise(resolve=>setTimeout(resolve,30));window.V3OrderProcessing.acceptSnapshot(await window.V3OrderProcessing.read(['A','B']));window.V3OrderProcessing.acceptSnapshot(await old);});
  await expect(page.locator('.processing-stage').first()).toHaveText('État récent');
 });
+
+test('a newer search cancels obsolete list reads without showing an error',async({page})=>{
+ const fixtureState=await fixture(page);
+ const result=await page.evaluate(async()=>{
+  const realFetch=window.fetch;
+  let obsoleteSignal;
+  window.fetch=(url,options)=>{
+   const parsed=new URL(url,location.origin);
+   if(parsed.pathname==='/api/orders'&&parsed.searchParams.get('search')==='obsolete'){
+    obsoleteSignal=options.signal;
+    return new Promise((_resolve,reject)=>{
+     obsoleteSignal.addEventListener('abort',()=>reject(obsoleteSignal.reason),{once:true});
+    });
+   }
+   return realFetch(url,options);
+  };
+  try{
+   $('search').value='obsolete';
+   const obsolete=orders();
+   $('search').value='current';
+   await Promise.all([obsolete,orders()]);
+   return {cancelled:obsoleteSignal?.aborted,search:new URLSearchParams(lastOrdersQuery).get('search')};
+  }finally{window.fetch=realFetch;}
+ });
+ expect(result).toEqual({cancelled:true,search:'current'});
+ await expect(page.locator('[data-detail="A"]')).toBeVisible();
+ expect(fixtureState.errors).toEqual([]);
+});

@@ -70,7 +70,7 @@
    setText(button,r.priority?'★ Prioritaire · retirer':'☆ Rendre prioritaire');
   }
  }
- async function read(ids){const revision=++readRevision;return {...await api('/api/orders/processing',{ids}),ids,revision};}
+ async function read(ids,options){const revision=++readRevision;return {...await api('/api/orders/processing',{ids},options),ids,revision};}
  function showReadFailure(){for(const box of body.querySelectorAll('.order-processing')){setText(box.querySelector('.processing-position'),'Connexion interrompue · état actuel non confirmé');const clock=box.querySelector('.processing-elapsed');clock.dataset.since='';setText(clock,'Durée non actualisée · dernier état conservé');}for(const button of body.querySelectorAll('.processing-priority'))button.disabled=true;}
  function acceptSnapshot(result){
   if(!result||JSON.stringify(result.ids)!==JSON.stringify(rowIds()))return;
