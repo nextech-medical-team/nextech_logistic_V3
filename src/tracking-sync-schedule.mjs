@@ -1,10 +1,14 @@
-// Paris business time, including summer/winter clock changes. The 07:00
-// snapshot persists through observations, so restarts cannot restart the day.
-export function dailyTrackingWindow(now=new Date()){
- const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'}).formatToParts(now).map(p=>[p.type,p.value]));
- const date=`${parts.year}-${parts.month}-${parts.day}`;
- const probe=new Date(`${date}T07:00:00Z`);
- const parisHour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Paris',hour:'2-digit',hourCycle:'h23'}).format(probe));
- const cutoff=new Date(probe.getTime()-(parisHour-7)*3600000).toISOString();
- return {due:now.getTime()>=Date.parse(cutoff),cutoff};
+// A nightly batch keeps the same cutoff after midnight, including after restart.
+export function dailyTrackingWindow(now=new Date(),hour=7){
+ const zone='Europe/Paris';
+ const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now).map(p=>[p.type,p.value]));
+ const day=Date.UTC(+parts.year,+parts.month-1,+parts.day);
+ const clock=new Intl.DateTimeFormat('en-GB',{timeZone:zone,hour:'2-digit',hourCycle:'h23'});
+ function at(date){
+  const noon=date+12*3600000;
+  return noon+(hour-Number(clock.format(noon)))*3600000;
+ }
+ let cutoff=at(day);
+ if(hour===22&&now.getTime()<cutoff)cutoff=at(day-86400000);
+ return {due:now.getTime()>=cutoff,cutoff:new Date(cutoff).toISOString()};
 }
