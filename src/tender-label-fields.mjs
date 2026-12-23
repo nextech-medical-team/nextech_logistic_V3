@@ -5,11 +5,18 @@ export function tenderPhone(value,country='FR'){let phone=clean(value).replace(/
 function validPhone(phone,country){if(!/^\+?\d{7,15}$/.test(phone)||/^0+$/.test(phone))return false;if(String(country).toUpperCase()==='FR')return /^0[1-9]\d{8}$/.test(phone)||/^(?:\+33|0033)[1-9]\d{8}$/.test(phone);return true;}
 function wrapNames(value,max=35,maxRows=3){const rows=[];let row='';for(const word of value.split(' ')){if(word.length>max)throw Error('Appels d’offres · Nom trop long pour GLS : vérifier le destinataire');if((row?row+' ':'').length+word.length>max){rows.push(row);row=word;}else row+=(row?' ':'')+word;}if(row)rows.push(row);if(rows.length>maxRows)throw Error('Appels d’offres · Noms et complément d’adresse trop longs pour les trois lignes GLS');return rows;}
 export function tenderGlsAddress(o){const s=o.source_payload||{},a=o.address||{},client=clean(o.erplain_label_customer?.label),delivery=clean(a.name||s.adressedelivraisonnom),rawStreet=clean(a.street1||a.street||s.adressedelivraisonadresse1),postal=clean(a.postal||s.adressedelivraisoncodepostal).replace(/\s/g,''),country=clean(a.country||s.adressedelivraisonpays).toUpperCase(),phone=tenderPhone(a.phone||s.numerodetelephone||s.adressedelivraisontelephone,country),reference=clean(o.external_reference||s.referenceexterne||o.source_reference||o.reference);
- // Split only an explicit building/street separator followed by a house number.
- // Keep every word in the GLS name/complement fields; capacity is still checked.
+ // Separate a clearly delimited building or department from the street.
+ // Never cut words or silently drop an address component.
+ const parts=country==='FR'&&rawStreet.length>40?rawStreet.split(/ - |, /):[];
+ const road=/^(?:\d+(?:-\d+)?\s+)?(?:rue|bd|boulevard|av|avenue|route|chemin|place|allée|impasse)\s+/i;
+ const roads=parts.filter(p=>road.test(p));
  const split=rawStreet.length>40?rawStreet.match(/^(.+?) - (\d.+)$/):null;
- const street=split&&split[2].length<=40?split[2]:rawStreet;
- const complement=[clean(a.street2||s.adressedelivraisonadresse2),split&&street!==rawStreet?split[1]:''].filter(Boolean).join(' ');
+ let street=rawStreet,extra='';
+ if(split&&split[2].length<=40&&!road.test(split[1])){street=split[2];extra=split[1];}
+ else if(parts.length>1&&parts.every(p=>road.test(p)||!/^\d/.test(p))&&roads.length===1&&roads[0].length<=40){
+  street=roads[0];extra=parts.filter(p=>p!==street).join(' - ');
+ }
+ const complement=[clean(a.street2||s.adressedelivraisonadresse2),extra].filter(Boolean).join(' ');
  for(const [name,value]of [['Nom du client',client],['Adresse de livraison – Nom',delivery],['Adresse de livraison – Adresse 1',street],['Adresse de livraison – Code postal',postal],['Référence externe',reference]])if(!value)throw Error('Appels d’offres · '+name+' obligatoire avant création de l’étiquette GLS');
  const phoneValid=validPhone(phone,country);
  // ShipIT phone fields are optional for the PARCEL/PHARMA services used here.
