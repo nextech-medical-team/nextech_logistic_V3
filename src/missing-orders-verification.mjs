@@ -23,8 +23,8 @@ export function missingOrdersVerification(db,directory,{shopify=shopifyObservati
    const days=Number(b.days??60);if(!Number.isInteger(days)||days<2||days>60)throw Error('Période requise : 2 à 60 jours');
    const minimumAgeHours=Number(b.minimumAgeHours??24);if(!Number.isInteger(minimumAgeHours)||minimumAgeHours<24||minimumAgeHours>720)throw Error('Ancienneté requise : 24 à 720 heures');
    if(runs.size>=20)throw Error('Trop de vérifications en cours');
-   const at=now(),end=b.beforeDate===undefined?at-minimumAgeHours*3600000:(typeof b.beforeDate==='string'?Date.parse(b.beforeDate):NaN);
-   if(!Number.isFinite(end)||end>at-24*3600000||end<=at-days*86400000)throw Error('Date limite requise : au moins 24 h dans le passé et dans les '+days+' derniers jours');
+   const at=now(),end=b.includeRecent===true&&b.beforeDate===undefined?at:b.beforeDate===undefined?at-minimumAgeHours*3600000:(typeof b.beforeDate==='string'?Date.parse(b.beforeDate):NaN);
+   if(!Number.isFinite(end)||(end!==at||b.includeRecent!==true)&&end>at-24*3600000||end<=at-days*86400000)throw Error('Date limite requise : au moins 24 h dans le passé et dans les '+days+' derniers jours');
    const start=b.startDate===undefined?at-days*86400000:(typeof b.startDate==='string'?Date.parse(b.startDate):NaN);
    if(!Number.isFinite(start)||start<at-days*86400000||start>=end)throw Error('Date de début requise : dans les '+days+' derniers jours et avant la date de fin');
    const id=randomUUID();runs.set(id,{owner:user.id,platform,minimumAgeHours:(at-end)/3600000,start:new Date(start).toISOString(),end:new Date(end).toISOString(),checkedAt:new Date(at).toISOString(),expires:at+3600000,phase:platform==='temu'?'connect-temu':'shopify',cursor:null,seen:new Set(),checked:0,rows:[],errors:[],sources:[],index:0});
@@ -68,6 +68,7 @@ export function missingOrdersVerification(db,directory,{shopify=shopifyObservati
    // Recheck the report against V3 as concurrent imports may have completed during the scan.
    s.rows=await missingFromV3(db,s.rows,s.start,s.end);
    json(res,200,{runId:b.runId,minimumAgeHours:s.minimumAgeHours,done:s.phase==='done',complete:s.phase==='done'&&!s.errors.length,start:s.start,end:s.end,checkedAt:s.checkedAt,checked:s.checked,rows:s.rows,errors:s.errors});
+   if(s.phase==='done')runs.delete(b.runId);
   }finally{s.busy=false;}
   return true;
  };

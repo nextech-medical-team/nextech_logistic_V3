@@ -35,16 +35,17 @@ for(const hours of [undefined,48])test(`minimum age cutoff uses ${hours??24} hou
  assert.equal(result.minimumAgeHours,hours??24);assert.equal(Date.parse(result.end),at-(hours??24)*3600000);assert.equal(Date.parse(result.start),at-60*86400000);
 });
 
-for(const platform of ['shopify','temu'])test(`selection ${platform} only calls the selected platform`,async()=>{
+for(const platform of ['shopify','temu','all'])test(`selection ${platform} only calls the selected platform`,async()=>{
  let shopifyCalls=0,temuConnections=0,temuCalls=0,result;
  const service=missingOrdersVerification({query:async()=>({rows:[]})},'unused',{
   shopify:{read:async()=>{shopifyCalls++;return {shop:'test.myshopify.com',data:{orders:{nodes:[],pageInfo:{hasNextPage:false}}}};}},
   connect:async()=>{temuConnections++;return {clients:new Map(['FR','JP'].map(country=>[country,{read:async()=>{temuCalls++;return {totalItemNum:0,pageItems:[]};}}])),countryByMall:new Map(),connectionErrors:new Map()};}
  });
  const request=async b=>service({p:'/api/missing-orders/verify',req:{method:'POST'},user:{id:'u'},permitted:()=>{},body:async()=>b,json:(_r,_s,data)=>result=data});
- await request({platform,days:28});const runId=result.runId;
+ await request({platform,days:28,includeRecent:platform==='all'});const runId=result.runId;
  for(let i=0;i<5&&!result.done;i++)await request({runId});
- assert.equal(result.complete,true);assert.equal(shopifyCalls,platform==='shopify'?1:0);assert.equal(temuConnections,platform==='temu'?1:0);assert.equal(temuCalls,platform==='temu'?2:0);
+ if(platform==='all')assert.equal(result.minimumAgeHours,0);
+ assert.equal(result.complete,true);assert.equal(shopifyCalls,platform!=='temu'?1:0);assert.equal(temuConnections,platform!=='shopify'?1:0);assert.equal(temuCalls,platform!=='shopify'?2:0);
 });
 
 test('strict 24h cutoff, source references and channel matching include archived V3 orders',async()=>{
