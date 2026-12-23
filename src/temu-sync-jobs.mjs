@@ -19,7 +19,11 @@ export function temuSyncJobs(db,local,{shouldStop=()=>false,concurrency=2}={}){
    await enqueue();
    // A killed read can safely be retried; purchase uncertainty is handled separately.
    await db.query("UPDATE temu_sync_jobs SET status='queued',next_at=now() WHERE status='running' AND started_at<now()-interval '5 minutes'");
-   const jobs=await db.transaction(async tx=>{const rows=(await tx.query(`SELECT s.reference FROM temu_sync_jobs s JOIN orders o ON o.reference=s.reference AND o.channel='temu' WHERE NOT o.archived AND s.status<>'running' AND s.next_at<=now() ORDER BY s.priority DESC,CASE WHEN s.last_checked_at IS NULL THEN 0 ELSE 1 END,s.next_at,CASE WHEN o.source_payload::text LIKE '%PK-%' THEN 0 ELSE 1 END,s.last_checked_at,o.source_date DESC,s.reference FOR UPDATE OF s SKIP LOCKED LIMIT $1`,[concurrency])).rows;for(const j of rows)await tx.query("UPDATE temu_sync_jobs SET status='running',started_at=now(),updated_at=now() WHERE reference=$1",[j.reference]);return rows;});
+   const jobs=await db.transaction(async tx=>{const rows=(await tx.query(`SELECT s.reference FROM temu_sync_jobs s JOIN orders o ON o.reference=s.reference AND o.channel='temu' LEFT JOIN temu_label_jobs pdf ON pdf.reference=s.reference AND pdf.status='pending'
+    WHERE NOT o.archived AND s.status<>'running'
+    AND (s.next_at<=now() OR (pdf.reference IS NOT NULL AND s.status='idle'
+      AND s.last_checked_at<pdf.updated_at AND pdf.updated_at<=now()-interval '30 seconds'))
+    ORDER BY s.priority DESC, (pdf.reference IS NOT NULL) DESC,CASE WHEN s.last_checked_at IS NULL THEN 0 ELSE 1 END,s.next_at,CASE WHEN o.source_payload::text LIKE '%PK-%' THEN 0 ELSE 1 END,s.last_checked_at,o.source_date DESC,s.reference FOR UPDATE OF s SKIP LOCKED LIMIT $1`,[concurrency])).rows;for(const j of rows)await tx.query("UPDATE temu_sync_jobs SET status='running',started_at=now(),updated_at=now() WHERE reference=$1",[j.reference]);return rows;});
    await Promise.all(jobs.map(async j=>{
     if(shouldStop()){await db.query("UPDATE temu_sync_jobs SET status='queued' WHERE reference=$1",[j.reference]);return;}
     let error=null,delay=480;
