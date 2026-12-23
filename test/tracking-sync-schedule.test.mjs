@@ -16,3 +16,9 @@ test('22h Paris continues after midnight and follows daylight saving',()=>{
   assert.notEqual(dailyTrackingWindow(new Date(+t-1),22).cutoff,t.toISOString());
  }
 });
+test('22h Paris retains the previous evening cutoff across the clock change',()=>{
+ for(const [now,cutoff] of [
+  ['2027-03-28T19:59:59Z','2027-03-27T21:00:00.000Z'],
+  ['2027-10-31T20:59:59Z','2027-10-30T20:00:00.000Z']
+ ])assert.deepEqual(dailyTrackingWindow(new Date(now),22),{due:true,cutoff});
+});
