@@ -27,8 +27,12 @@ export function existingBlShipment(o,bc,blId){
 export function matchesExistingBlRequest(o,d,shipment){
  if(!d.bl?.labelRequest?.fingerprint||String(d.bl.id)!==String(shipment.bl.id)||d.bl.label!==shipment.bl.label||!Array.isArray(d.selection))return false;
  const selection=d.selection.map(l=>({lineId:l.lineId,variantId:l.variantId,locationId:l.locationId,sku:l.sku,quantity:l.quantity,price:l.price,...(Object.hasOwn(l,'ordered')?{ordered:l.ordered}:{}),tracked:l.tracked}));
- const expected=createHash('sha256').update(JSON.stringify({bcId:String(o.erp_live?.bc?.id),blId:String(d.bl.id),label:d.bl.label,selection,address:shipment.address})).digest('hex');
- return expected===d.bl.labelRequest.fingerprint;
+ const fingerprint=selection=>createHash('sha256').update(JSON.stringify({bcId:String(o.erp_live?.bc?.id),blId:String(d.bl.id),label:d.bl.label,selection,address:shipment.address})).digest('hex');
+ // Refresh may add BC allocation metadata after the label request was signed.
+ const contents=selection.map(({ordered,...item})=>item);
+ const current=fingerprint(contents);
+ if(current!==shipment.fingerprint)return false;
+ return current===d.bl.labelRequest.fingerprint||fingerprint(selection)===d.bl.labelRequest.fingerprint;
 }
 
 export async function readExistingBlShipment(db,api,o,blId){
