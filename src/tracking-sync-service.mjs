@@ -38,9 +38,9 @@ export function trackingSyncService(db,directory,{env=process.env,shouldStop=()=
   const controls=(await db.query("SELECT value FROM settings WHERE key='background_tasks'")).rows[0]?.value||{};
   if(controls['automatic-tracking-status']!==true||controls['tracking-sync']===false||!(await capabilities()).canApply)return;
   const schedule=(await db.query("SELECT value FROM settings WHERE key='automatic_tracking_schedule'")).rows[0]?.value;
-  const window=schedule?.mode==='daily'?dailyTrackingWindow(now()):null;
+  const window=schedule?.mode==='daily'?dailyTrackingWindow(now(),schedule.hour===22?22:7):null;
   if(window&&(!window.due||(schedule.startsAt&&Date.parse(window.cutoff)<Date.parse(schedule.startsAt))))return;
-  // A daily run covers orders present at 07:00 and visits each once, even after restart.
+  // A daily run covers orders present at the scheduled cutoff and visits each once, even after restart.
   const since=window?.cutoff||new Date(now().getTime()-3600000).toISOString();
   const ids=(await db.query(`SELECT o.id FROM orders o
    WHERE NOT o.archived AND coalesce(o.suspension->>'active','false')<>'true'

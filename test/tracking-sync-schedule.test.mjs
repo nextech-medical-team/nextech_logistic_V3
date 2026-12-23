@@ -9,3 +9,10 @@ test('daily starts at 07:00 Paris with daylight saving changes',()=>{
   assert.equal(dailyTrackingWindow(new Date(start.getTime()+3600000)).cutoff,start.toISOString());
  }
 });
+test('22h Paris continues after midnight and follows daylight saving',()=>{
+ for(const [day,utc] of [['2026-12-23','21'],['2026-07-05','20'],['2027-03-28','20'],['2027-10-31','21']]){
+  const t=new Date(day+'T'+utc+':00:00Z');
+  for(const delta of [0,5*3600000])assert.deepEqual(dailyTrackingWindow(new Date(+t+delta),22),{due:true,cutoff:t.toISOString()});
+  assert.notEqual(dailyTrackingWindow(new Date(+t-1),22).cutoff,t.toISOString());
+ }
+});
