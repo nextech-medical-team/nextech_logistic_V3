@@ -6,15 +6,16 @@ export async function skuDocuments(db,id,{preserveOnly=false}={}){
  const o=(await db.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];if(!o)throw Error('Commande introuvable');const docs=[],contextHash=await skuContextHash(db,id);
  const add=async(key,raw,current,kind,tracking,grouped=false)=>{const {blocks}=await skuTextBlocks(current,kind);const skus=[...new Set(blocks.flatMap(b=>[...b.value.matchAll(/(?:^|(?<=\) ))([^()]+?)(?= \([\d ,.]+(?: pcs)?\))/g)].map(m=>m[1])))];const mentions=blocks.flatMap(b=>[...b.value.matchAll(/(?:^|(?<=\) ))([^()]+?) \(([\d ,.]+)(?: pcs)?\)/g)].map(m=>({sku:m[1],units:m[2]})));docs.push({key,raw,current,kind,tracking,skus,mentions,grouped,contextHash,orderId:id,token:await pdfToken(current)+':'+contextHash});};
  for(const d of (await db.query('SELECT d.*,c.carrier,c.tracking FROM carrier_documents d JOIN carrier_jobs c ON c.order_id=d.order_id WHERE d.order_id=$1 ORDER BY document_index',[id])).rows)await add('carrier:'+id+':'+d.document_index,d.pdf,await currentParcelPdf(db,d.pdf,id,d.document_index),d.carrier,d.tracking?.[d.document_index]);
+ const archiveBeforeBl=preserveOnly&&o.channel==='temu'&&!o.partial_mode&&o.erp_live?.equivalentRefreshedAt&&
+     !o.erp_live.verifiedAt&&!o.erp_live.bl?.id&&o.erp_live.equivalentOriginalLines?.length;
  for(const d of (await db.query('SELECT * FROM temu_label_documents WHERE reference=$1 ORDER BY package',[o.reference])).rows){
-  const j=(await db.query('SELECT result,status,packages FROM temu_label_jobs WHERE reference=$1',[o.reference])).rows[0];
+  const j=(await db.query(archiveBeforeBl?'SELECT result,status,packages FROM temu_label_jobs WHERE reference=$1':'SELECT result FROM temu_label_jobs WHERE reference=$1',[o.reference])).rows[0];
   const parcel=j?.result?.packageInfoResultList?.find(p=>p.packageSn===d.package);
   const grouped=new Set((parcel?.orderSendInfoList||[]).map(l=>l.parentOrderSn)).size>1;
   const key='temu:'+o.reference+':'+d.package;
   // Before BL creation the equivalent cannot be printed. Preserve the verified
   // carrier source only. No editable copy or download may use this branch.
-  if(preserveOnly&&o.channel==='temu'&&!o.partial_mode&&o.erp_live?.equivalentRefreshedAt&&
-     !o.erp_live.verifiedAt&&!o.erp_live.bl?.id&&o.erp_live.equivalentOriginalLines?.length){
+  if(archiveBeforeBl){
    if(grouped||!parcel?.trackingNumber||j.status!=='complete'||j.packages?.length!==1||
       j.packages[0]!==d.package||Number(parcel.shippingLabelStatus)!==1)
     throw Error('TEMU · Vérifier le colis avant de préserver son étiquette');
