@@ -5,7 +5,7 @@ import {digest,skuContextHash} from './label-sku-copy.mjs';
 // Retain the exact currently served PDF before changing the preparation lines.
 // The carrier source and tracking are never changed by this operation.
 export async function preserveSubstitutionLabels(db,orderId){
- const {docs}=await skuDocuments(db,orderId);
+ const {docs}=await skuDocuments(db,orderId,{preserveOnly:true});
  for(const d of docs){
   const key='preserved:'+d.key;
   const existing=(await db.query('SELECT source_hash,pdf FROM label_sku_copies WHERE document_key=$1 ORDER BY created_at DESC,id DESC LIMIT 1',[key])).rows[0];
