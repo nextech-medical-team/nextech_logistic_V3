@@ -4,7 +4,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {PGlite} from '@electric-sql/pglite';
 import {recoverDocumentsAndLabels,recoverOrderLabels} from '../src/recovered-bl-label.mjs';
 import {recoveredErplainRoute} from '../src/recovered-erplain-routes.mjs';
-import {existingBlShipment,queueExistingBlLabel} from '../src/existing-bl-label.mjs';
+import {existingBlShipment,queueExistingBlLabel,matchesExistingBlRequest} from '../src/existing-bl-label.mjs';
 import {initializePartialDeliveries,partialService} from '../src/partial-deliveries.mjs';
 import {partialService as preservedPartialService} from '../src/partial-deliveries-tender-preserved.mjs';
 import {partialLabelWeight} from '../src/partial-label-recovery.mjs';
@@ -236,4 +236,14 @@ test('a completed BC can label its remaining pending BL without accepting cancel
  const completed={...bc,status:'completed'};assert.equal(existingBlShipment(order,completed,'102').selection[0].quantity,1);
  assert.throws(()=>existingBlShipment(order,{...completed,status:'cancelled'},'102'),/BC actif/);
  for(const status of ['shipped','delivered','cancelled'])assert.throws(()=>existingBlShipment(order,{...completed,shipping_orders:{data:[first,{...second,status}]}},'102'),/BL absent/);
+});
+
+test('refresh adding ordered keeps the existing request but a real quantity change blocks it',()=>{
+ const s=existingBlShipment(order,bc,'102');
+ const d={bl:{...s.bl,labelRequest:{fingerprint:s.fingerprint}},selection:s.selection.map(l=>({...l,ordered:2}))};
+ assert.equal(matchesExistingBlRequest(order,d,s),true);
+ const changed=existingBlShipment(order,{...bc,shipping_orders:{data:[{...second,line_items:[{...blLine,quantity:2}]}]}},'102');
+ assert.equal(matchesExistingBlRequest(order,d,changed),false);
+ d.selection[0].quantity=2;
+ assert.equal(matchesExistingBlRequest(order,d,s),false);
 });
