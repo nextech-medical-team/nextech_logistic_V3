@@ -12,8 +12,10 @@ function selectedTrackingOrders(ids){
  return [...new Set(ids)];
 }
 
-export function trackingSyncService(db,directory,{env=process.env,shouldStop=()=>false,clients=()=>trackingSyncClients(directory),now=()=>new Date()}={}){
+export function trackingSyncService(db,directory,{env=process.env,shouldStop=()=>false,clients,now=()=>new Date()}={}){
  let running=false,nextAutomaticCheck=0;
+ const defaultClients=clients?null:trackingSyncClients(directory);
+ clients??=()=>defaultClients;
  const store=trackingSyncStore(db);
  async function capabilities(){
   const controls=(await db.query("SELECT value FROM settings WHERE key='background_tasks'")).rows[0]?.value||{};
