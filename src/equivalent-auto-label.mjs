@@ -1,3 +1,4 @@
+import {canRetryFailedCarrier} from "./carrier-attempt-proof.mjs";
 import {retiredLabelPreparationReview} from './post-bl-preparation-review.mjs';
 import {suspensionBlock} from './order-suspension.mjs';
 import {temuLabelPolicyMessage} from './temu-label-policy.mjs';
@@ -51,7 +52,15 @@ export async function advanceEquivalentLabel(db,job,{repair=false}={}){
   };
   const c=(await tx.query('SELECT * FROM carrier_jobs WHERE order_id=$1 FOR UPDATE',[o.id])).rows[0];
   const docs=(await tx.query('SELECT document_index FROM carrier_documents WHERE order_id=$1',[o.id])).rows;
-  if(c){
+  // A confirmed replacement can retire a local rejection only before any
+  // carrier call. Keep the original job until all duplicate checks pass.
+  const retry=c?.status==='failed'&&c.environment==='production'&&c.failure_phase==='preflight'&&
+    o.channel!=='temu'&&j.action==='replace-equivalent'&&j.result?.equivalent===true&&
+    !c.manual_bl_request&&!c.stock_override&&!o.label_override&&!o.source_payload?.externalLabel?.active&&
+    !o.source_payload?.historicalShipments?.length&&!o.source_payload?.visibilityHold&&
+    !addressIssue(o.address)&&Number(o.weight_kg)>0&&Number(o.parcel_count)>0&&
+    await canRetryFailedCarrier(tx,c);
+  if(c&&!retry){
    if(c.environment!=='production')throw Error('Ancienne étiquette TEST à rapprocher');
    if(c.status==='ready'){
     if(!docs.length)throw Error('Étiquette créée : récupérer le PDF existant');
@@ -83,6 +92,10 @@ export async function advanceEquivalentLabel(db,job,{repair=false}={}){
   }
   if(temu&&(temu.attempt_id||temu.packages?.length))throw Error('Expédition TEMU existante : rapprochement requis');
   if(!['gls','gls_pharma','gls_shop','gofo'].includes(o.carrier))throw Error('Transporteur non déterminé');
+  if(retry){
+   await tx.query("INSERT INTO audit(user_email,action,detail) VALUES('system','equivalent.preflight_retired',$1)",[JSON.stringify({orderId:o.id,resolutionId:j.id,previousError:c.error,previousCreation:c.creation_id})]);
+   await tx.query("DELETE FROM carrier_jobs WHERE order_id=$1 AND status='failed' AND creation_started_at IS NULL",[o.id]);
+  }
   const inserted=await tx.query("INSERT INTO carrier_jobs(order_id,carrier,status,environment,creation_id,batch_id) VALUES($1,$2,'pending','production',$3,$4) ON CONFLICT(order_id) DO NOTHING RETURNING order_id",[o.id,o.carrier.startsWith('gls')?'gls':'gofo',randomUUID(),'equivalent-'+j.id]);
   if(inserted.rows.length!==1)throw Error('Traitement transporteur concurrent : aucune seconde création');
   result.labelRequested=true;
