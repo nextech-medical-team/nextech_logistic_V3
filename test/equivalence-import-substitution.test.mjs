@@ -92,6 +92,7 @@ for(const scenario of ['batch','stock-review','bc-amounts','lost-response-price-
   return substitution(db,api,o,b,{apply:true,deferResume,preserveBcAmounts});
  }
  if(scenario.endsWith('temu-address-refused')){
+  Object.assign(bc.line_items[0],{available:0,on_hand:0,reserved_quantity:0});
   await db.query("UPDATE orders SET channel='temu',reference='PO-1-2',transport_choice=null WHERE id='o'");
   const result={source:'temu_direct',observedAt:new Date().toISOString(),packageInfoResultList:[{packageSn:'PK-1',shippingLabelStatus:2,failReasonText:'The shipping address contains non-English characters.',trackingNumber:'',orderSendInfoList:[{parentOrderSn:'PO-1-2',orderSn:'1',quantity:20},{parentOrderSn:'PO-1-2',orderSn:'2',quantity:10}]}]};
   await db.query("INSERT INTO temu_label_jobs VALUES('PO-1-2','shipment_error',$1,'original-attempt',$2)",[JSON.stringify(['PK-1']),JSON.stringify(result)]);

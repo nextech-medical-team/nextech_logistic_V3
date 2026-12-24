@@ -1,3 +1,4 @@
+import {prepareFifoStockLines} from './stock-lots.mjs';
 import {historicalSubstitutionItems,verifyHistoricalSubstitutionLots} from './historical-substitution-lots.mjs';
 import {substitutionExecutionSnapshot,substitutionBcSnapshot} from './substitution-execution-snapshot.mjs';
 import {exactStockAvailability,exactQuantitySum,exactQuantityDifference} from './stock-decimal.mjs';
@@ -18,7 +19,7 @@ import {assertWholeTemuPackage} from './temu-label-pdf.mjs';
 import {verifiedRefusedSubstitutionPackage,refusedSubstitutionNotice} from './temu-refused-substitution.mjs';
 import {resolveWeight} from './erplain-readonly.mjs';
 const fingerprint=v=>createHash('sha256').update(JSON.stringify(substitutionExecutionSnapshot(v))).digest('hex');
-const bcFields='id label created_at status total tax_type currency{label} update_stock line_items{id type quantity price discount discount_rule_amount ecotax tax_amount tax_codes{id tax_rates{rate}} reserved_quantity shipped_quantity available on_hand batch_numbers{quantity batch_number{id}} location{id} variant{id sku active track_inventory weight_amount weight_unit product{id active}}} shipping_orders(first:100){data{id label status update_stock line_items{id type quantity location{id} variant{id sku}}} paginatorInfo{hasMorePages}}';
+const bcFields='id label created_at status total tax_type currency{label} update_stock line_items{id type quantity price discount discount_rule_amount ecotax tax_amount tax_codes{id tax_rates{rate}} reserved_quantity shipped_quantity available on_hand batch_numbers{quantity batch_number{id}} location{id} variant{id sku active track_inventory has_batch_numbers weight_amount weight_unit product{id active}}} shipping_orders(first:100){data{id label status update_stock line_items{id type quantity location{id} variant{id sku}}} paginatorInfo{hasMorePages}}';
 export function validateSubstitution(b,apply=false){
  if(typeof b.sku!=='string'||!b.sku.trim()||typeof b.replacementSku!=='string'||!b.replacementSku.trim()||b.replacementSku.length>199)throw Error('SKU original et SKU équivalent requis');
  if(b.sku.trim()===b.replacementSku.trim())throw Error('Choisir un SKU différent du produit en rupture');
@@ -28,6 +29,20 @@ export function validateSubstitution(b,apply=false){
  if(apply&&(b.confirmEquivalent!==true||b.verifyAndApply!==true&&!/^[a-f0-9]{64}$/.test(b.previewFingerprint||'')))throw Error('Vérifier et confirmer le produit équivalent avant enregistrement');
 }
 function inclusivePrice(bc,l){const price=Number(l.price)-Number(l.tax_amount)/Number(l.quantity);return bc.tax_type==='inclusive'&&l.price!=null&&l.tax_amount!=null&&Number.isFinite(price)?{price}:{};}
+// A sufficient aggregate can hide a shortage of allocatable lots.
+export async function assertTemuShortage(api,original){
+ if(original?.variant?.track_inventory!==true)throw Error('TEMU · Suivi de stock du SKU initial à vérifier dans Erplain');
+ if(!exactStockAvailability([original]).sufficient)return;
+ if(original.variant.has_batch_numbers===true){
+  try{await prepareFifoStockLines(api,[original]);}
+  catch(e){
+   if(e.message.startsWith('Stock Erplain · Lots FIFO : stock disponible par lot insuffisant,'))return;
+   throw e;
+  }
+ }
+ throw Error('TEMU · Stock suffisant pour '+original.variant.sku+' dans Erplain. Aucun remplacement effectué.');
+}
+
 export function buildSubstitution(bc,variant,b,{preserveSourceTaxes=false,historicalStock=null,partialProof=null}={}){
  validateSubstitution(b);
  if(!bc?.id||![false,true].includes(bc.update_stock)||!['pending','unpublished','active'].includes(bc.status))throw Error('BC LIVE non modifiable : vérifier son statut et sa politique de stock');
@@ -117,6 +132,11 @@ export async function substitution(db,api,o,b,{apply=false,stage=async()=>{},dir
  // Amazon replacements retain the order line's source VAT, regardless of product defaults.
  const historicalStock=bc.update_stock===true?await readHistoricalStock(api,bc,{additionalVariants:[found[0].id],reservationOnly:true}):null;
  plan=buildSubstitution(bc,found[0],b,{preserveSourceTaxes:['amazon','temu','shopify','tender','samples'].includes(o.channel),historicalStock,partialProof});
+ // Only fresh substitutions. Recovery, historical deductions and partial
+ // shipments have separate reconciliation rules.
+ if(o.channel==='temu'&&!historicalStock&&!partialProof){
+  await assertTemuShortage(api,bc.line_items.find(l=>l.variant?.sku===plan.originalSku));
+ }
  if(partialProof)plan.partialProof=partialProof;
  if(historicalStock)plan.historicalStockProof=historicalStock.proof;
  }

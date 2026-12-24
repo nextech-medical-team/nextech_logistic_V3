@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSubstitution} from '../src/stock-substitution.mjs';
+import {buildSubstitution,assertTemuShortage} from '../src/stock-substitution.mjs';
 import {recordedSubstitutionPlan} from '../src/substitution-recovery.mjs';
 import {substitutionExecutionSnapshot,substitutionBcSnapshot} from '../src/substitution-execution-snapshot.mjs';
 import {verifySubstitutionShipping} from '../src/substitution-shipping-check.mjs';
@@ -77,4 +77,21 @@ test('shipping amount changes are observations while shipment identities remain 
  assert.throws(()=>verifySubstitutionShipping(before,{line_items:[]}),/livraison modifiées/);
  assert.throws(()=>verifySubstitutionShipping(before,{line_items:[{...before.line_items[0],quantity:2}]}),/livraison modifiées/);
  assert.notDeepEqual(substitutionExecutionSnapshot({id:'1',quantity:1}),substitutionExecutionSnapshot({id:'1',quantity:2}));
+});
+
+test('TEMU rechecks shortage including reservations and FIFO before applying',async()=>{
+ const line=fixture().bc.line_items[0];
+ Object.assign(line,{available:1,on_hand:10,reserved_quantity:8});
+ await assertTemuShortage(null,line);
+ line.reserved_quantity=9;
+ await assert.rejects(assertTemuShortage(null,line),/Stock suffisant/);
+ line.on_hand=9;
+ await assertTemuShortage(null,line);
+ line.on_hand=10;
+ line.variant.has_batch_numbers=true;
+ const api={request:async q=>q.includes('FifoVariant')?{Variant:{id:'A',sku:'A',has_batch_numbers:true,has_serial_numbers:false}}:{BatchNumberStockLevels:{data:[],paginatorInfo:{hasMorePages:false}}}};
+ await assertTemuShortage(api,line);
+ await assert.rejects(assertTemuShortage({request:async()=>{throw Error('timeout')}},line),/timeout/);
+ line.available=null;
+ await assert.rejects(assertTemuShortage(null,line),/Stock non vérifiable/);
 });

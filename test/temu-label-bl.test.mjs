@@ -111,6 +111,20 @@ test('served TEMU labels use the correct parent, grouped and partial BL while ke
   await e.query(`UPDATE orders SET erp_live=erp_live||'{"verifiedAt":"2026-12-21T00:01:00Z"}'::jsonb WHERE id='o1'`);
   const served=await currentTemuPdf(db,raw,ref,'PK-1'),text=await texts(served);
   assert(text.includes('EQUIVALENT (25)'));
+  async function carrierStream(bytes){
+   const doc=await PDFDocument.load(bytes);
+   return doc.context.enumerateIndirectObjects().filter(([,v])=>v instanceof PDFRawStream)
+    .map(([,v])=>Buffer.from(decodePDFRawStream(v).decode()).toString('latin1'))
+    .find(s=>s.includes(Buffer.from('CARRIER TRACK 123456').toString('hex').toUpperCase()))?.trim();
+  }
+  const original=await carrierStream(raw);
+  assert(original);
+  assert.equal(await carrierStream(served),original);
+  await e.query("UPDATE lines SET target_sku='491930',target_quantity=50 WHERE order_id='o1'");
+  const pdf=await currentTemuPdf(db,raw,ref,'PK-1'),reprint=await texts(pdf);
+  assert(reprint.includes('491930 (50)'));
+  assert.equal(await carrierStream(pdf),original);
+  assert(!reprint.some(x=>x.includes('SKU-o1')||x.includes('EQUIVALENT')));
   assert(text.some(x=>x.includes('SHO00000003')));
   assert(!text.some(x=>x.includes('SKU-o1')||x.includes('SHO00000001')));
   await e.exec("DELETE FROM label_sku_copies; UPDATE lines SET target_sku=source_sku,target_quantity=50 WHERE order_id='o1'");
