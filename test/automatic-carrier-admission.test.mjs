@@ -139,3 +139,54 @@ test('automatic disabled performs no admission and precise diagnostics report th
  assert.match(currentHoldDiagnostic({...o,carrierAdmission:{status:'held',reason:'Empreinte modifiée'}}).label,/Empreinte modifiée/);
  for(const [status,text] of [['pending','worker'],['creating','cours'],['awaiting_pdf','PDF']])assert.match(currentHoldDiagnostic({...o,carrier_job:{status}}).label,new RegExp(text));
 });
+
+import {correctedDelivery,resumeCorrectedDelivery} from '../src/erplain-corrected-delivery.mjs';
+test('corrected Erplain BL reuses normal admission exactly once after a preflight failure',async t=>{
+ const db=await fixture();t.after(()=>db.close());
+ await db.exec("ALTER TABLE orders ADD COLUMN recipient text;ALTER TABLE partial_deliveries ADD COLUMN temu_label jsonb;INSERT INTO settings VALUES('automatic_live','{\"enabled\":true}')");
+ await order(db,'A','gls_pharma','tender');
+ const bl={id:'bl-A',label:'SHO1',status:'ready_to_ship',shipping_address:{label:'Pharmacie',address_1:'2 rue Test',postal_code:'75001',city:'Paris',country:'FR',phone:'0102030405'},line_items:[{type:'normal',variant:{id:'1',sku:'SKU',weight_amount:20,weight_unit:'g'},quantity:60}]};
+ const bc={id:'bc-A',status:'active',shipping_orders:{data:[bl],paginatorInfo:{hasMorePages:false}}};
+ await db.query("UPDATE orders SET label_status='production_pending',issue='Adresse incomplète',erp_live=$1",[JSON.stringify({bc,bl})]);
+ await db.exec("INSERT INTO carrier_jobs(order_id,carrier,status,environment,failure_phase,error) VALUES('A','gls','failed','production','preflight','Adresse incomplète')");
+ const o=(await db.query("SELECT * FROM orders")).rows[0];
+ const run=()=>resumeCorrectedDelivery(db,o,{bc,stockIncident:{notApplicable:true}},()=>true);
+ for(const patch of [{archived:true},{partial_mode:true},{suspension:{active:true}},{tracking_status:'shipped'},{label_status:'production_ready'}])
+  assert.equal(correctedDelivery({...o,...patch},bc),undefined);
+ await db.exec('UPDATE carrier_jobs SET creation_started_at=now()');assert.equal(await run(),undefined);
+ await db.exec('UPDATE carrier_jobs SET creation_started_at=null');
+ assert.equal(await run(),true);
+ const fresh=(await db.query("SELECT * FROM orders")).rows[0];
+ assert.equal(fresh.address.street,'2 rue Test');assert.equal(Number(fresh.weight_kg),1.2);
+ assert.equal(Number((await db.query('SELECT target_quantity FROM lines')).rows[0].target_quantity),60);
+ assert.equal(await admitPreparedCarrierLabels(db),1);
+ assert.equal(await admitPreparedCarrierLabels(db),0);
+ assert.equal(await run(),undefined);
+});
+import {advanceEquivalentLabel} from '../src/equivalent-auto-label.mjs';
+test('confirmed equivalent only retries a proven local failure after BL validation',async t=>{
+ const db=await fixture();t.after(()=>db.close());
+ await order(db,'E');
+ await db.exec(`ALTER TABLE resolution_jobs ADD COLUMN stage text,ADD COLUMN updated_at timestamptz;
+ CREATE TABLE temu_label_jobs(reference text,status text,packages jsonb,attempt_id text);
+ UPDATE resolution_jobs SET action='replace-equivalent',status='waiting',result='{"equivalent":true}';
+ INSERT INTO carrier_jobs(order_id,carrier,status,environment,failure_phase,error) VALUES('E','gls','failed','production','provider','Échec non confirmé')`);
+ const j=(await db.query('SELECT * FROM resolution_jobs')).rows[0];
+ await assert.rejects(advanceEquivalentLabel(db,j),/Échec non confirmé/);
+ await db.exec("UPDATE carrier_jobs SET failure_phase='preflight'");
+ assert.equal((await advanceEquivalentLabel(db,j)).state,'queued');
+ assert.equal((await advanceEquivalentLabel(db,j)).state,'waiting');
+ assert.equal((await db.query("SELECT * FROM carrier_jobs WHERE status='pending'")).rows.length,1);
+});
+
+test('Erplain address and quantity come from the unique BL, otherwise the open BC before shipment',()=>{
+ const bc={id:12,status:'active',shipping_address:{label:'A',address_1:'1 rue A',city:'Paris',postal_code:'75001',country:'FR'},line_items:[{variant:{id:1,sku:'A',weight_amount:100,weight_unit:'g'},quantity:2}],shipping_orders:{data:[],paginatorInfo:{hasMorePages:false}}};
+ const o={erp_live:{bc,phase:'bc_created'}};
+ assert.equal(correctedDelivery(o,bc).weight,0.2);
+ const bl={id:17,label:'SHO17',status:'in_preparation',line_items:[{...bc.line_items[0],quantity:1}],shipping_address:{...bc.shipping_address,address_1:'2 rue B'}};
+ o.erp_live.bl=bl;bc.shipping_orders.data.push(bl);
+ assert.equal(correctedDelivery(o,bc).address.street,'2 rue B');
+ assert.equal(correctedDelivery(o,bc).weight,0.1);
+ bc.shipping_orders.data.push({...bl,id:18});
+ assert.equal(correctedDelivery(o,bc),undefined);
+});

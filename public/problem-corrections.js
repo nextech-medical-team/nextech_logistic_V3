@@ -1366,6 +1366,11 @@ function openStockEquivalent(ctx,problem){
 
 
 
+ if(ctx.order.channel==='temu'){
+  form.elements.scope.value='order';
+  form.querySelector('[name="scope"][value="permanent"]').disabled=true;
+  d.body.querySelector('p').textContent='TEMU · En cas de rupture, confirmez le remplacement uniquement pour cette commande ou fermez cette fenêtre pour attendre le réapprovisionnement. Le suivi de l’étiquette achetée est conservé.';
+ }
  if(partialRemainder){
 
   form.elements.scope.value='order';form.querySelector('[name="scope"][value="permanent"]').disabled=true;

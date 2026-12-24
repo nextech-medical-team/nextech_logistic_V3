@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSubstitution} from '../src/stock-substitution.mjs';
+import {buildSubstitution,assertTemuShortage} from '../src/stock-substitution.mjs';
 import {recordedSubstitutionPlan} from '../src/substitution-recovery.mjs';
 import {substitutionExecutionSnapshot,substitutionBcSnapshot} from '../src/substitution-execution-snapshot.mjs';
 import {verifySubstitutionShipping} from '../src/substitution-shipping-check.mjs';
@@ -77,4 +77,60 @@ test('shipping amount changes are observations while shipment identities remain 
  assert.throws(()=>verifySubstitutionShipping(before,{line_items:[]}),/livraison modifiées/);
  assert.throws(()=>verifySubstitutionShipping(before,{line_items:[{...before.line_items[0],quantity:2}]}),/livraison modifiées/);
  assert.notDeepEqual(substitutionExecutionSnapshot({id:'1',quantity:1}),substitutionExecutionSnapshot({id:'1',quantity:2}));
+});
+
+test('TEMU rechecks shortage including reservations and FIFO before applying',async()=>{
+ const line=fixture().bc.line_items[0];
+ Object.assign(line,{available:1,on_hand:10,reserved_quantity:8});
+ await assertTemuShortage(null,line);
+ line.reserved_quantity=9;
+ await assert.rejects(assertTemuShortage(null,line),/Stock suffisant/);
+ line.on_hand=9;
+ await assertTemuShortage(null,line);
+ line.on_hand=10;
+ line.variant.has_batch_numbers=true;
+ const api={request:async q=>q.includes('FifoVariant')?{Variant:{id:'A',sku:'A',has_batch_numbers:true,has_serial_numbers:false}}:{BatchNumberStockLevels:{data:[],paginatorInfo:{hasMorePages:false}}}};
+ await assertTemuShortage(api,line);
+ await assert.rejects(assertTemuShortage({request:async()=>{throw Error('timeout')}},line),/timeout/);
+ line.available=null;
+ await assert.rejects(assertTemuShortage(null,line),/Stock non vérifiable/);
+});
+
+import {openBlPlan,syncOpenBl} from '../src/temu-open-bl-substitution.mjs';
+function nativeFixture(){
+ const flags={has_batch_numbers:false,has_serial_numbers:false,track_inventory:true};
+ const variant={id:'2',sku:'491930',...flags};
+ const o={channel:'temu',reference:'PO-1',erp_live:{bcReservationPolicy:'erplain_bc_bl',bc:{id:'11'},bl:{id:'12',label:'SHO12'}}};
+ const row={id:'13',type:'normal',variant:{id:'1',sku:'MB11',...flags},location:{id:'L'},quantity:50,shipped_quantity:0};
+ const bl={id:'12',label:'SHO12',external_reference:'PO-1',status:'in_preparation',update_stock:true,
+  orders:{data:[{id:'11'}],paginatorInfo:{hasMorePages:false}},line_items:[{...structuredClone(row),id:'14',parent_id:'13'}]};
+ const bc={id:'11',status:'active',update_stock:true,line_items:[row],shipping_orders:{data:[{id:bl.id,status:bl.status}],paginatorInfo:{hasMorePages:false}}};
+ const after=structuredClone(bc);after.line_items[0].variant=variant;
+ const b={scope:'order',sku:'MB11',replacementSku:'491930',replaceQuantity:50,replacementQuantity:50};
+ const writes=[];
+ const api={request:async(q,args)=>{
+  if(q.startsWith('query V3EquivalentBl'))return {ShippingOrder:structuredClone(bl)};
+  assert.match(q,/mutation V3EquivalentBlLine/);writes.push(args);
+  bl.line_items[0].variant=variant;
+  return {UpdateShippingOrder:{id:'12'}};
+ }};
+ return {api,o,b,bc,bl,after,writes,variant,plan:()=>openBlPlan(api,o,bc,b,variant)};
+}
+test('TEMU confirmed replacement keeps BL identity, quantities and status and never rewrites propagated changes',async()=>{
+ for(const propagated of [false,true]){
+  const f=nativeFixture(),proof=await f.plan();
+  if(propagated)f.bl.line_items[0].variant=f.variant;
+  const result=await syncOpenBl(f.api,f.o,f.bc,f.after,proof);
+  assert.equal(result.line_items[0].variant.sku,'491930');
+  assert.deepEqual(f.writes,propagated?[]:[{id:'12',input:{line_items:[{id:'14',quantity:50,variant:{id:'2'}}]}}]);
+ }
+});
+test('TEMU refuses ambiguous, allocated, closed, or changed deliveries without writing',async()=>{
+ for(const change of [f=>f.bl.status='shipped',f=>f.bl.external_reference='PO-2',f=>f.b.scope='permanent',
+  f=>f.bl.line_items[0].parent_id='99',f=>f.b.replacementQuantity=51,f=>f.variant.has_batch_numbers=true,
+  f=>f.o.erp_live.stockDocument={id:5},f=>f.bc.shipping_orders.data.push({id:'18'}),f=>f.bc.line_items[0].shipped_quantity=1]){
+  const f=nativeFixture();change(f);await assert.rejects(f.plan);assert.equal(f.writes.length,0);
+ }
+ const f=nativeFixture(),proof=await f.plan();f.bl.line_items[0].quantity=5;
+ await assert.rejects(syncOpenBl(f.api,f.o,f.bc,f.after,proof));assert.equal(f.writes.length,0);
 });
