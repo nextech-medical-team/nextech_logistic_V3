@@ -10,7 +10,7 @@ import {currentMappingLine} from '../src/current-mapping-line.mjs';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
-for(const scenario of ['batch','stock-review','bc-amounts','lost-response-price-drift','legacy-queued-price-drift','single-action','single-action-lost-response','shared-stock-drift','legacy-shared-stock-drift','replacement-stock-lost','temu-address-refused','single-action-temu-address-refused'])test('moteur réel : '+scenario,async()=>{
+for(const scenario of ['single-action-open-bl','batch','stock-review','bc-amounts','lost-response-price-drift','legacy-queued-price-drift','single-action','single-action-lost-response','shared-stock-drift','legacy-shared-stock-drift','replacement-stock-lost','temu-address-refused','single-action-temu-address-refused'])test('moteur réel : '+scenario,async()=>{
  const stockReview=scenario==='stock-review',moneyDrift=scenario==='lost-response-price-drift'||scenario==='single-action-lost-response',legacy=scenario==='legacy-queued-price-drift',preserveBcAmounts=scenario==='bc-amounts'||moneyDrift||legacy;
  const pg=new PGlite();await pg.waitReady;
  try{
@@ -90,6 +90,46 @@ for(const scenario of ['batch','stock-review','bc-amounts','lost-response-price-
    variants.B.stock_levels.data[0].available=100;
   }
   return substitution(db,api,o,b,{apply:true,deferResume,preserveBcAmounts});
+ }
+ if(scenario==='single-action-open-bl'){
+  const {PDFDocument}=await import('pdf-lib');
+  const {initializeSkuCopies,skuTextBlocks}=await import('../src/label-sku-copy.mjs');
+  const {currentTemuPdf}=await import('../src/temu-label-pdf.mjs');
+  await initializeSkuCopies(db);
+  const doc=await PDFDocument.create();doc.addPage([283,425]).drawText('TRACKING-TEST');
+  const raw=Buffer.from(await doc.save());
+  for(const v of Object.values(variants))Object.assign(v,{has_batch_numbers:false,has_serial_numbers:false});
+  for(const l of bc.line_items)Object.assign(l,{available:0,on_hand:0,reserved_quantity:0,shipped_quantity:0});
+  const bl={id:'12',label:'SHO00000012',external_reference:'PO-1-2',status:'in_preparation',update_stock:true,
+   orders:{data:[{id:'11'}],paginatorInfo:{hasMorePages:false}},line_items:bc.line_items.map(l=>({...structuredClone(l),id:'8'+l.id,parent_id:l.id}))};
+  bc.update_stock=true;bc.shipping_orders.data=[{id:'12',status:bl.status}];
+  const original=api.request;
+  api.request=async(q,v)=>{
+   if(q.startsWith('query V3EquivalentBl'))return {ShippingOrder:structuredClone(bl)};
+   if(q.startsWith('query V3EquivalentCheckBC'))return {Order:structuredClone(bc)};
+   if(q.startsWith('mutation V3SubstituteOrder')){
+    assert.equal(v.input.line_items[0].variant.id,'2');bc.line_items[0].variant=variants.B;
+   }
+   if(q.startsWith('mutation V3EquivalentBlLine')){
+    assert.equal(v.id,'12');assert.equal(v.input.line_items[0].variant.id,'2');
+    Object.assign(bl.line_items[0].variant,{id:'2',sku:'B'});return {UpdateShippingOrder:{id:'12'}};
+   }
+   return original(q,v);
+  };
+  await db.query("UPDATE orders SET channel='temu',reference='PO-1-2',transport_choice=null,erp_live=$1 WHERE id='o'",[JSON.stringify({bcReservationPolicy:'erplain_bc_bl',bc:{id:'11',status:'active'},bl})]);
+  const result={packageInfoResultList:[{packageSn:'PK-1',trackingNumber:'TRACKING-TEST',orderSendInfoList:[{parentOrderSn:'PO-1-2',orderSn:'1',quantity:20},{parentOrderSn:'PO-1-2',orderSn:'2',quantity:10}]}]};
+  await db.query("INSERT INTO temu_label_jobs VALUES('PO-1-2','complete',$1,'original-attempt',$2)",[JSON.stringify(['PK-1']),JSON.stringify(result)]);
+  await db.query("INSERT INTO temu_label_documents VALUES('PO-1-2','PK-1',$1)",[raw]);
+  const outcome=await replace('A','B',20,false);
+  assert.equal(outcome.temuLabelPreserved,true);assert.equal(writes,1);
+  const state=(await db.query("SELECT erp_live FROM orders WHERE id='o'")).rows[0].erp_live;
+  assert.equal(state.bl.line_items[0].variant.sku,'B');
+  assert.equal(state.bl.id,'12');
+  assert.deepEqual(Buffer.from((await db.query('SELECT pdf FROM temu_label_documents')).rows[0].pdf),raw);
+  await db.query("UPDATE orders SET erp_live=erp_live||jsonb_build_object('verifiedAt',now()) WHERE id='o'");
+  const pdf=await currentTemuPdf(db,raw,'PO-1-2','PK-1');
+  assert((await skuTextBlocks(pdf,'temu')).blocks.some(b=>b.value.includes('B (20)')));
+  return;
  }
  if(scenario.endsWith('temu-address-refused')){
   Object.assign(bc.line_items[0],{available:0,on_hand:0,reserved_quantity:0});

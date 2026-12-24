@@ -1,3 +1,6 @@
+import {isDeepStrictEqual} from 'node:util';
+import {openBlPlan,syncOpenBl} from './temu-open-bl-substitution.mjs';
+import {usesNativeBlCycle} from './native-bl-policy.mjs';
 import {prepareFifoStockLines} from './stock-lots.mjs';
 import {historicalSubstitutionItems,verifyHistoricalSubstitutionLots} from './historical-substitution-lots.mjs';
 import {substitutionExecutionSnapshot,substitutionBcSnapshot} from './substitution-execution-snapshot.mjs';
@@ -43,12 +46,12 @@ export async function assertTemuShortage(api,original){
  throw Error('TEMU · Stock suffisant pour '+original.variant.sku+' dans Erplain. Aucun remplacement effectué.');
 }
 
-export function buildSubstitution(bc,variant,b,{preserveSourceTaxes=false,historicalStock=null,partialProof=null}={}){
+export function buildSubstitution(bc,variant,b,{openBlProof=null,preserveSourceTaxes=false,historicalStock=null,partialProof=null}={}){
  validateSubstitution(b);
  if(!bc?.id||![false,true].includes(bc.update_stock)||!['pending','unpublished','active'].includes(bc.status))throw Error('BC LIVE non modifiable : vérifier son statut et sa politique de stock');
- const historicalProof=bc.update_stock===true?verifyHistoricalStock(bc,historicalStock?.evidence,{reservationOnly:true}):null;
+ const historicalProof=!openBlProof&&bc.update_stock===true?verifyHistoricalStock(bc,historicalStock?.evidence,{reservationOnly:true}):null;
  if(historicalProof&&b.scope!=='order')throw Error('BC historique : choisir « Équivalence juste pour cette commande » pour conserver une reprise vérifiable.');
- if(!Array.isArray(bc.shipping_orders?.data)||bc.shipping_orders.data.length&&!partialProof)throw Error('Un BL existe déjà : le remplacement nécessite un rapprochement de la livraison');
+ if(!Array.isArray(bc.shipping_orders?.data)||bc.shipping_orders.data.length&&!partialProof&&!openBlProof)throw Error('Un BL existe déjà : le remplacement nécessite un rapprochement de la livraison');
  const allLines=bc.line_items,lines=shippingProductLines(allLines||[]);
  if(!Array.isArray(allLines)||allLines.some(l=>l.type!=='normal'&&l.type!=='shipping_cost'))throw Error('BC avec lignes particulières : contrôle manuel requis');
  if(allLines.some(l=>!l.id||!Number.isFinite(Number(l.quantity))||Number(l.quantity)<=0))throw Error('BC · Identités ou quantités de lignes incomplètes');
@@ -86,7 +89,9 @@ export function buildSubstitution(bc,variant,b,{preserveSourceTaxes=false,histor
 function totals(lines){const sums=new Map();for(const l of lines)sums.set(l.sku,(sums.get(l.sku)||0)+Number(l.quantity));return JSON.stringify([...sums].sort());}
 export async function substitution(db,api,o,b,{apply=false,stage=async()=>{},directory,shopifyReader,deferResume=false,preserveBcAmounts=false}={}){
  validateSubstitution(b,apply);
- if(o.archived||o.erp_live?.bl?.id||o.erp_live?.stockDocument||/^(creating|publishing)/.test(o.erp_live?.phase||'')||(o.source_payload?.marketplacePendingCorrection&&!(o.channel==='shopify'&&o.partial_mode===true))||['shipped','delivered','in_transit','delivered_simulated'].includes(o.tracking_status))throw Error('Commande livrée, fractionnée ou modifiée : rapprochement requis avant remplacement');
+ const openBl=!!o.erp_live?.bl?.id&&o.channel==='temu'&&usesNativeBlCycle(o)&&b.scope==='order';
+ if(o.channel==='temu'&&b.scope!=='order')throw Error('TEMU · Confirmer le remplacement pour cette commande uniquement');
+ if(o.archived||(o.erp_live?.bl?.id&&!openBl)||o.erp_live?.stockDocument||/^(creating|publishing)/.test(o.erp_live?.phase||'')||(o.source_payload?.marketplacePendingCorrection&&!(o.channel==='shopify'&&o.partial_mode===true))||['shipped','delivered','in_transit','delivered_simulated'].includes(o.tracking_status))throw Error('Commande livrée, fractionnée ou modifiée : rapprochement requis avant remplacement');
  if(!o.erp_live?.bc?.id)throw Error('Créer ou retrouver le BC LIVE avant de remplacer ses produits');
  // Shopify order-only replacements use the Erplain SKU on the recorded BC.
  const shopifyOrderOnly=o.channel==='shopify'&&b.scope==='order';
@@ -115,11 +120,11 @@ export async function substitution(db,api,o,b,{apply=false,stage=async()=>{},dir
  const {Order:bc}=await api.request(`query V3SubstitutionBC($id:ID!){Order(id:$id){${bcFields}}}`,{id:String(o.erp_live.bc.id)});
  if(String(bc?.id)!==String(o.erp_live.bc.id))throw Error('API Erplain · BC demandé non reçu');
  // A recorded BC is authoritative: no amount/source comparison after creation.
- if(bc.update_stock===true)await assertNoHistoricalStockRemoval(api,o);
- let plan=await findRecordedSubstitution(db,o,b,bc,api);
+ if(!openBl&&bc.update_stock===true)await assertNoHistoricalStockRemoval(api,o);
+ let plan=openBl?null:await findRecordedSubstitution(db,o,b,bc,api);
  if(!plan){
  const partialProof=o.partial_mode?provePartialRemainder(o,bc,partials,b):null;
- const lookup=await api.request('query V3SubstitutionProduct($where:QueryVariantsWhereWhereConditions!){Variants(first:100,where:$where){data{id sku active weight_amount weight_unit track_inventory tax_codes{id} product{id label active} stock_levels(first:100){data{location{id} available on_hand} paginatorInfo{hasMorePages}}} paginatorInfo{hasMorePages}}}',{where:{column:'SKU',operator:'EQ',value:b.replacementSku.trim()}});
+ const lookup=await api.request('query V3SubstitutionProduct($where:QueryVariantsWhereWhereConditions!){Variants(first:100,where:$where){data{id sku active has_batch_numbers has_serial_numbers weight_amount weight_unit track_inventory tax_codes{id} product{id label active} stock_levels(first:100){data{location{id} available on_hand} paginatorInfo{hasMorePages}}} paginatorInfo{hasMorePages}}}',{where:{column:'SKU',operator:'EQ',value:b.replacementSku.trim()}});
  if(!Array.isArray(lookup.Variants?.data)||lookup.Variants.paginatorInfo?.hasMorePages)throw Error('API Erplain · Catalogue incomplet');
  let found=lookup.Variants.data.filter(v=>v.sku===b.replacementSku.trim()&&v.active!==false&&v.product?.active!==false);
  if(!found.length)throw Error('SKU équivalent introuvable ou inactif dans Erplain');
@@ -130,17 +135,23 @@ export async function substitution(db,api,o,b,{apply=false,stage=async()=>{},dir
   found=[chooseDocumentStockVariant(found,{sku:b.replacementSku.trim(),locationId:original[0].location.id,document:bc,variantId:linked}).variant];
  }
  // Amazon replacements retain the order line's source VAT, regardless of product defaults.
- const historicalStock=bc.update_stock===true?await readHistoricalStock(api,bc,{additionalVariants:[found[0].id],reservationOnly:true}):null;
- plan=buildSubstitution(bc,found[0],b,{preserveSourceTaxes:['amazon','temu','shopify','tender','samples'].includes(o.channel),historicalStock,partialProof});
+ const historicalStock=!openBl&&bc.update_stock===true?await readHistoricalStock(api,bc,{additionalVariants:[found[0].id],reservationOnly:true}):null;
+ const proof=openBl?await openBlPlan(api,o,bc,b,found[0]):null;
+ plan=buildSubstitution(bc,found[0],b,{openBlProof:proof,preserveSourceTaxes:['amazon','temu','shopify','tender','samples'].includes(o.channel),historicalStock,partialProof});
  // Only fresh substitutions. Recovery, historical deductions and partial
  // shipments have separate reconciliation rules.
  if(o.channel==='temu'&&!historicalStock&&!partialProof){
   await assertTemuShortage(api,bc.line_items.find(l=>l.variant?.sku===plan.originalSku));
  }
+ if(proof){
+  plan.openBl=proof;
+  plan.items=bc.line_items.map(l=>({id:String(l.id),quantity:l.quantity,...(String(l.id)===proof.lineId?{variant:{id:proof.target.id}}:{})}));
+  plan.previewFingerprint=fingerprint({preview:plan.previewFingerprint,proof});
+ }
  if(partialProof)plan.partialProof=partialProof;
  if(historicalStock)plan.historicalStockProof=historicalStock.proof;
  }
- if(bc.update_stock===true&&!plan.reconcileOnly){
+ if(!openBl&&bc.update_stock===true&&!plan.reconcileOnly){
   plan.items=await historicalSubstitutionItems(api,bc,plan);
   plan.previewFingerprint=fingerprint({preview:plan.previewFingerprint,lots:plan.items.filter(l=>!l.id).map(l=>({variant:l.variant,location:l.location,quantity:l.quantity,batch_numbers:l.batch_numbers||[]}))});
  }
@@ -169,6 +180,7 @@ export async function substitution(db,api,o,b,{apply=false,stage=async()=>{},dir
  // plan in the existing locked worker. No browser round trip or saved preview.
  if(b.verifyAndApply===true)b={...b,previewFingerprint:plan.previewFingerprint};
  if(plan.previewFingerprint!==b.previewFingerprint){
+  if(openBl)throw Error('BL modifié depuis la prévisualisation : vérifier à nouveau');
   const saved=(await db.query("SELECT result,payload FROM resolution_jobs WHERE order_id=$1 AND action='equivalent-preview' AND status='complete' AND result->>'previewFingerprint'=$2 ORDER BY created_at DESC LIMIT 1",[o.id,b.previewFingerprint])).rows[0],prior=saved?.result;
   const operation=p=>({bc:substitutionBcSnapshot(p.commercialBefore),items:p.items,expected:p.expected,bcId:p.bcId,originalSku:p.originalSku,replacementSku:p.replacementSku,replaceQuantity:p.replaceQuantity,replacementQuantity:p.replacementQuantity,weightKg:p.weightKg});
   if((temu&&fingerprint(prior?.temuSubstitutionState??null)!==fingerprint(plan.temuSubstitutionState))||b.scope!=='order'||saved?.payload?.scope!==b.scope||prior?.labelNotice!==plan.labelNotice||!prior||fingerprint(operation(prior))!==fingerprint(operation(plan)))throw Error('BC ou produit modifié depuis la vérification : contrôler de nouveau');
@@ -195,11 +207,11 @@ export async function substitution(db,api,o,b,{apply=false,stage=async()=>{},dir
  await persistHistoricalPreview(db,o,b,plan);
  const attempt=bc.update_stock===false&&!o.partial_mode&&plan.commercialBefore?await startSubstitutionAttempt(db,o,b,plan,permanent,mappingLines):null;
  let changed;
- try{changed=plan.reconcileOnly?{UpdateOrder:bc}:await api.request(`mutation V3SubstituteOrder($id:ID!,$input:OrderInput!){UpdateOrder(id:$id,input:$input){${bcFields}}}`,{id:plan.bcId,input:{tax_type:'exclusive',line_items:plan.items}});}catch(e){if(o.partial_mode)throw Error('Remplacement partiel à rapprocher : '+e.message);if(bc.update_stock===true)throw Error('Remplacement historique à rapprocher : '+e.message);throw e;}
+ try{changed=plan.reconcileOnly?{UpdateOrder:bc}:await api.request(`mutation V3SubstituteOrder($id:ID!,$input:OrderInput!){UpdateOrder(id:$id,input:$input){${bcFields}}}`,{id:plan.bcId,input:{...(!openBl?{tax_type:'exclusive'}:{}),line_items:plan.items}});}catch(e){if(o.partial_mode)throw Error('Remplacement partiel à rapprocher : '+e.message);if(openBl)throw Error('Remplacement BC/BL à rapprocher : '+e.message);if(bc.update_stock===true)throw Error('Remplacement historique à rapprocher : '+e.message);throw e;}
  const updated=changed.UpdateOrder;
  let historicalAfter=null;
  try{
- if(!updated||String(updated.id)!==plan.bcId||updated.update_stock!==bc.update_stock||(updated.shipping_orders?.data?.length&&!plan.partialProof)||totals(shippingProductLines(updated.line_items||[]).map(l=>({sku:l.variant?.sku,quantity:l.quantity})))!==totals(plan.expected))throw Error('Remplacement non confirmé : relire le BC dans Erplain avant toute nouvelle tentative');
+ if(!updated||String(updated.id)!==plan.bcId||updated.update_stock!==bc.update_stock||(updated.shipping_orders?.data?.length&&!plan.partialProof&&!openBl)||totals(shippingProductLines(updated.line_items||[]).map(l=>({sku:l.variant?.sku,quantity:l.quantity})))!==totals(plan.expected))throw Error('Remplacement non confirmé : relire le BC dans Erplain avant toute nouvelle tentative');
  if(plan.partialProof)assertPartialShippingPreserved(plan.commercialBefore,updated);
  if(!plan.reconcileOnly)verifySubstitutionShipping(bc,updated);
  if(attempt){
@@ -208,8 +220,22 @@ export async function substitution(db,api,o,b,{apply=false,stage=async()=>{},dir
   recordedSubstitutionPlan(updated,request,{id:b.requestId,status:'review',error:'Frais de livraison modifiés : rapprochement requis',payload:request},{status:'complete',payload:request,result:plan},o);
  }
 
- if(updated.update_stock===true)verifyHistoricalSubstitutionLots(updated,plan);
- if(updated.update_stock===true){
+ let confirmedBl;
+ if(openBl){
+  await stage('Contrôle du BL existant et mise à jour du SKU');
+  confirmedBl=await syncOpenBl(api,o,bc,updated,plan.openBl);
+  const {Order:final}=await api.request(`query V3EquivalentCheckBC($id:ID!){Order(id:$id){${bcFields}}}`,{id:plan.bcId});
+  const shape=doc=>({id:doc.id,status:doc.status,stock:doc.update_stock,total:doc.total,
+   lines:doc.line_items.map(l=>[l.id,l.variant?.id,l.location?.id,l.quantity,l.price,l.shipped_quantity]),
+  });
+  if(!final||!isDeepStrictEqual(shape(final),shape(updated))||
+     final.shipping_orders?.paginatorInfo?.hasMorePages!==false||final.shipping_orders.data.length!==1||
+     String(final.shipping_orders.data[0].id)!==String(confirmedBl.id)||
+     final.shipping_orders.data[0].status!==confirmedBl.status)throw Error('BC ou BL modifié pendant le remplacement');
+  updated.shipping_orders=final.shipping_orders;
+ }
+ if(!openBl&&updated.update_stock===true)verifyHistoricalSubstitutionLots(updated,plan);
+ if(!openBl&&updated.update_stock===true){
   historicalAfter=await readHistoricalStock(api,updated,{additionalVariants:plan.commercialBefore.line_items.filter(l=>l.type==='normal').map(l=>l.variant.id),reservationOnly:true});
   if(historicalAfter.proof.stockModel!==plan.historicalStockProof?.stockModel)throw Error('Politique de stock modifiée pendant le remplacement : rapprochement requis');
  }
@@ -225,6 +251,11 @@ export async function substitution(db,api,o,b,{apply=false,stage=async()=>{},dir
   if(permanent)await tx.query('INSERT INTO mappings(channel,source_sku,target_sku,source_qty,target_qty,notes,updated_at) VALUES($1,$2,$3,$4,$5,$6,now()) ON CONFLICT(channel,source_sku) DO UPDATE SET target_sku=excluded.target_sku,source_qty=excluded.source_qty,target_qty=excluded.target_qty,notes=excluded.notes,updated_at=now()',[permanent.channel,permanent.source_sku,permanent.target_sku,permanent.source_qty,permanent.target_qty,'Équivalence permanente confirmée']);
   if(Number(plan.replaceQuantity)===Number(plan.replacementQuantity))await rememberEquivalence(tx,plan.originalSku,plan.replacementSku);
   const state={...o.erp_live,bc:{...o.erp_live.bc,...updated},equivalentOriginalLines:o.erp_live.equivalentOriginalLines||originals,equivalentItems:shippingProductLines(updated.line_items).map(l=>({variant:{id:String(l.variant.id)},location:{id:String(l.location.id)},quantity:Number(l.quantity),price:Number(l.price),description:l.variant.sku})),equivalentRefreshedAt:new Date().toISOString(),labelReprintNotice:labelNotice||null,equivalentReconciledFrom:plan.recoveredFrom||null,phase:'bc_created',verifiedAt:null,stockCheckedAt:null,labelPreparationFingerprint:null};
+  if(confirmedBl){
+   state.bl={...o.erp_live.bl,...confirmedBl};
+   state.phase='bl_created';
+   if(state.documentSource)state.documentSource={...state.documentSource,shippingOrders:[state.bl]};
+  }
   state.substitutionDiagnostics={bcId:String(updated.id),retiredSkus:[...new Set([...(String(o.erp_live.substitutionDiagnostics?.bcId)===String(updated.id)?o.erp_live.substitutionDiagnostics.retiredSkus||[]:[]),...shippingProductLines(bc.line_items).map(l=>l.variant.sku)])].filter(sku=>!updated.line_items.some(l=>l.variant?.sku===sku))};
   if(attempt)state.equivalentAttemptId=b.requestId;
   state.documentSource={...o.erp_live.documentSource,checkedAt:new Date().toISOString(),lines:shippingProductLines(updated.line_items).map(l=>({lineId:String(l.id),sku:l.variant.sku,quantity:Number(l.quantity)})),shippingOrders:updated.shipping_orders.data};
@@ -258,7 +289,7 @@ export async function substitution(db,api,o,b,{apply=false,stage=async()=>{},dir
  });
  if(plan.partialProof)return {partialRemainder:true,erpOnly:true,preservedLabels,labelNotice,message:'Remplacement du reliquat enregistré dans le BC. Les livraisons, étiquettes et suivis existants sont inchangés. Le reliquat peut être préparé séparément ; aucun achat automatique.'};
  return completionResult;
- }catch(e){if(o.partial_mode)throw Error('Remplacement partiel à rapprocher : '+e.message);if(bc.update_stock===true)throw Error('Remplacement historique à rapprocher : '+e.message);throw e;}
+ }catch(e){if(o.partial_mode)throw Error('Remplacement partiel à rapprocher : '+e.message);if(openBl)throw Error('Remplacement BC/BL à rapprocher : '+e.message);if(bc.update_stock===true)throw Error('Remplacement historique à rapprocher : '+e.message);throw e;}
 }
 
 export function permanentEquivalentMapping(o,bc,b,rows){
