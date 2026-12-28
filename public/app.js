@@ -282,7 +282,7 @@ function observeWorkspaceView(){
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',observeWorkspaceView,{once:true});else observeWorkspaceView();
 // End workspace navigation persistence.
 
-async function enter(){user=await api('/api/me');$('session-loading').hidden=true;$('login').hidden=true;$('app').hidden=false;$('identity').textContent=user.email+' · '+user.role;document.querySelector('[data-view="users"]').hidden=user.role!=='admin';document.querySelector('[data-view="shopify-labels"]').hidden=document.querySelector('[data-view="audit"]').hidden=!['admin','manager'].includes(user.role);document.querySelectorAll('[data-view="imports"],[data-view="import-shopify"]').forEach(el=>el.hidden=!['admin','manager','operator'].includes(user.role));$('deliver').hidden=!['admin','manager'].includes(user.role);$('tracking').hidden=!['admin','manager','operator'].includes(user.role);await restoreWorkspaceView();await refreshErplainProgress();}
+async function enter(){user=await api('/api/me');initializeShopifyLabels();$('session-loading').hidden=true;$('login').hidden=true;$('app').hidden=false;$('identity').textContent=user.email+' · '+user.role;document.querySelector('[data-view="users"]').hidden=user.role!=='admin';document.querySelector('[data-view="shopify-labels"]').hidden=document.querySelector('[data-view="audit"]').hidden=!['admin','manager'].includes(user.role);document.querySelectorAll('[data-view="imports"],[data-view="import-shopify"]').forEach(el=>el.hidden=!['admin','manager','operator'].includes(user.role));$('deliver').hidden=!['admin','manager'].includes(user.role);$('tracking').hidden=!['admin','manager','operator'].includes(user.role);await restoreWorkspaceView();await refreshErplainProgress();}
 
 $('login-form').onsubmit=async e=>{e.preventDefault();try{if(setup)await api('/api/setup',{email:$('email').value,password:$('password').value,token:$('setup-token').value});await api('/api/login',{email:$('email').value,password:$('password').value});$('password').value='';$('setup-token').value='';history.replaceState(null,'','/');await enter();}catch(e){$('login-error').textContent=displayErrorMessage(e);}};
 
@@ -513,7 +513,7 @@ function amazonDeliveryHtml(o){
  return reason+instruction+'<small class="amazon-delivery-estimate" title="'+esc(detail)+'">'+esc(label)+'</small>';
 }
 
-{
+function initializeShopifyLabels(){
  const form=$('labels-form'), apply=$('labels-apply'), status=$('labels-status'), results=$('labels-results');
  let preview=null, busy=false;
  const messages={updated:'Mis à jour',would_update:'À modifier',unchanged:'Identique',ambiguous:'Plusieurs variantes',not_found:'SKU introuvable',error:'Erreur'};
