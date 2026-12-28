@@ -245,7 +245,7 @@ async function users(){const r=await api('/api/users');$('user-rows').innerHTML=
 
 async function audit(){const r=await api('/api/audit');$('audit-rows').innerHTML=r.rows.map(a=>`<tr><td>${esc(new Date(a.created_at).toLocaleString('fr-FR'))}</td><td>${esc(a.user_email)}</td><td>${esc(a.action)}</td><td>${esc(JSON.stringify(a.detail))}</td></tr>`).join('');}
 
-async function show(view){if(view!=='orders'){activeOrderRead?.abort();quietOrderRead?.abort();}currentView=view;document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-'+view);document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('title').textContent=({orders:'Commandes',imports:'Imports','import-shopify':'Import Shopify',mappings:'Correspondances SKU','negative-stocks':'Stocks négatifs',products:'Poids produits',connections:'Connexions',users:'Équipe',audit:'Journal des actions'})[view];try{if(view==='orders')await Promise.all([stats(),orders()]);if(view==='products')await products();if(view==='mappings')await mappings();if(view==='users')await users();if(view==='audit')await audit();if(view==='connections')await Promise.all([catalogStatus(),refreshErplainProgress()]);}catch(e){flash(e,true);}}
+async function show(view){if(view!=='orders'){activeOrderRead?.abort();quietOrderRead?.abort();}currentView=view;document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-'+view);document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('title').textContent=({orders:'Commandes',imports:'Imports','import-shopify':'Import Shopify',mappings:'Correspondances SKU','negative-stocks':'Stocks négatifs','shopify-labels':'Shopify · Custom Labels',products:'Poids produits',connections:'Connexions',users:'Équipe',audit:'Journal des actions'})[view];try{if(view==='orders')await Promise.all([stats(),orders()]);if(view==='products')await products();if(view==='mappings')await mappings();if(view==='users')await users();if(view==='audit')await audit();if(view==='connections')await Promise.all([catalogStatus(),refreshErplainProgress()]);}catch(e){flash(e,true);}}
 
 // Persist the active workspace module across reloads, scoped to each signed-in user.
 let workspaceNavigationReady=false;
@@ -253,7 +253,7 @@ const workspaceNavigationKey=()=> 'v3.workspace.view:'+user.email;
 function workspaceViewAllowed(view){
  if(!/^[a-z0-9-]+$/.test(view||'')||!document.getElementById('view-'+view))return false;
  if(view==='users'&&user.role!=='admin')return false;
- if(view==='audit'&&!['admin','manager'].includes(user.role))return false;
+ if(['audit','shopify-labels'].includes(view)&&!['admin','manager'].includes(user.role))return false;
  if(['imports','import-shopify'].includes(view)&&!['admin','manager','operator'].includes(user.role))return false;
  const navigation=document.querySelector('[data-view="'+view+'"]');
  return !navigation?.hidden;
@@ -282,7 +282,7 @@ function observeWorkspaceView(){
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',observeWorkspaceView,{once:true});else observeWorkspaceView();
 // End workspace navigation persistence.
 
-async function enter(){user=await api('/api/me');$('session-loading').hidden=true;$('login').hidden=true;$('app').hidden=false;$('identity').textContent=user.email+' · '+user.role;document.querySelector('[data-view="users"]').hidden=user.role!=='admin';document.querySelector('[data-view="audit"]').hidden=!['admin','manager'].includes(user.role);document.querySelectorAll('[data-view="imports"],[data-view="import-shopify"]').forEach(el=>el.hidden=!['admin','manager','operator'].includes(user.role));$('deliver').hidden=!['admin','manager'].includes(user.role);$('tracking').hidden=!['admin','manager','operator'].includes(user.role);await restoreWorkspaceView();await refreshErplainProgress();}
+async function enter(){user=await api('/api/me');$('session-loading').hidden=true;$('login').hidden=true;$('app').hidden=false;$('identity').textContent=user.email+' · '+user.role;document.querySelector('[data-view="users"]').hidden=user.role!=='admin';document.querySelector('[data-view="shopify-labels"]').hidden=document.querySelector('[data-view="audit"]').hidden=!['admin','manager'].includes(user.role);document.querySelectorAll('[data-view="imports"],[data-view="import-shopify"]').forEach(el=>el.hidden=!['admin','manager','operator'].includes(user.role));$('deliver').hidden=!['admin','manager'].includes(user.role);$('tracking').hidden=!['admin','manager','operator'].includes(user.role);await restoreWorkspaceView();await refreshErplainProgress();}
 
 $('login-form').onsubmit=async e=>{e.preventDefault();try{if(setup)await api('/api/setup',{email:$('email').value,password:$('password').value,token:$('setup-token').value});await api('/api/login',{email:$('email').value,password:$('password').value});$('password').value='';$('setup-token').value='';history.replaceState(null,'','/');await enter();}catch(e){$('login-error').textContent=displayErrorMessage(e);}};
 
@@ -511,4 +511,42 @@ function amazonDeliveryHtml(o){
  const label=e.state==='configured'?(e.workDays===1?'Zone rapide · ':'')+'Livraison estimée : '+e.workDays+' jour'+(e.workDays>1?'s':'')+' ouvré'+(e.workDays>1?'s':'')+' · '+(e.workDays*24)+'h indicatives':e.state==='partial_deliveries'?'Délai par livraison à confirmer':'Délai de livraison à confirmer';
  const detail=e.state==='configured'?'Grille configurée · départ '+e.originPostal+' · département '+e.department+' · délai estimé, hors jours non travaillés.':'Renseigner la grille par transporteur, entrepôt de départ et département dans les règles transporteurs.';
  return reason+instruction+'<small class="amazon-delivery-estimate" title="'+esc(detail)+'">'+esc(label)+'</small>';
+}
+
+{
+ const form=$('labels-form'), apply=$('labels-apply'), status=$('labels-status'), results=$('labels-results');
+ let preview=null, busy=false;
+ const messages={updated:'Mis à jour',would_update:'À modifier',unchanged:'Identique',ambiguous:'Plusieurs variantes',not_found:'SKU introuvable',error:'Erreur'};
+ function clearPreview(){preview=null; apply.disabled=true; results.replaceChildren(); status.textContent='';}
+ form.oninput=clearPreview;
+ async function runLabels(execute){
+  if(busy || (execute && (!preview || !confirm('Appliquer les changements simulés sur Shopify ?'))))return;
+  const previous=preview;
+  clearPreview();
+  busy=true;
+  const fields=new FormData(form),file=fields.get('sheet');
+  for(const el of form.elements)el.disabled=true;
+  status.textContent=execute?'Mise à jour en cours…':'Simulation en cours…';
+  try{
+   if(file?.size>2000000)throw Error('Fichier limité à 2 Mo.');
+   const data={sku:fields.get('sku'),values:Array.from({length:5},(_,i)=>fields.get('label'+i)),execute};
+   if(file?.size)data.file=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result.split(',')[1]);
+    reader.onerror=()=>reject(Error('Lecture du fichier impossible.'));
+    reader.readAsDataURL(file);
+   });
+   if(execute)Object.assign(data,{preview:previous,confirmation:'UPDATE_SHOPIFY_CUSTOM_LABELS'});
+   const r=await api('/api/shopify/custom-labels',data);
+   for(const row of r.rows){
+    const tr=results.insertRow();
+    for(const value of [row.reference,row.product,row.before,row.after,[messages[row.status],row.details].filter(Boolean).join(' · ')])tr.insertCell().textContent=value||'—';
+   }
+   preview=r.preview;
+   status.textContent=r.totalReferences+' SKU · '+(execute?(r.counts.updated||0)+' mis à jour':preview?r.counts.would_update+' à modifier · simulation uniquement':r.counts.unchanged===r.totalReferences?'Aucun changement':'Corrigez les erreurs avant de continuer.');
+  }catch(e){status.textContent=e.message;}
+  finally{busy=false;for(const el of form.elements)el.disabled=false;apply.disabled=!preview;}
+ }
+ form.onsubmit=e=>{e.preventDefault();runLabels(false);};
+ apply.onclick=()=>runLabels(true);
 }
