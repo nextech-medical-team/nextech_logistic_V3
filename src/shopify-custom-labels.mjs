@@ -1,3 +1,5 @@
+import {readFile} from "node:fs/promises";
+import {join} from "node:path";
 import {createHmac} from "node:crypto";
 import ExcelJS from "exceljs";
 const API_VERSION = "2026-07";
@@ -252,14 +254,23 @@ async function readReferences(buffer) {
     ];
 }
 
-export async function shopifyLabelsRequest(data,user,audit,env=process.env){
+export async function productLabelConfig(directory){
+    const load=async name=>JSON.parse((await readFile(join(directory,name),'utf8')).replace(/^\uFEFF/,''));
+    const [products,orders]=await Promise.all([load('shopify-products.json'),load('shopify-readonly.json')])
+        .catch(()=>{throw Error("Configuration Shopify Produits indisponible.");});
+    if(!products?.SHOPIFY_STORE_DOMAIN || products.SHOPIFY_STORE_DOMAIN!==orders?.SHOPIFY_STORE_DOMAIN)
+        throw Error("La boutique Shopify Produits ne correspond pas à celle des commandes V3.");
+    return products;
+}
+
+export async function shopifyLabelsRequest(data,user,audit,env){
     const sku=String(data.sku||'').trim();
     if(Boolean(sku)===Boolean(data.file)||sku.length>150||(!sku&&(typeof data.file!=='string'||data.file.length>2800000)))
         throw Error('Indiquez un SKU ou un fichier Excel de 2 Mo maximum.');
     const service=new ShopifyVariantMetafieldImportService({
-        storeDomain:env.SHOPIFY_LABELS_DOMAIN,
-        clientId:env.SHOPIFY_LABELS_CLIENT_ID,
-        clientSecret:env.SHOPIFY_LABELS_CLIENT_SECRET
+        storeDomain:env.SHOPIFY_STORE_DOMAIN,
+        clientId:env.SHOPIFY_CLIENT_ID,
+        clientSecret:env.SHOPIFY_CLIENT_SECRET
     });
     return service.process({sku,buffer:sku?null:Buffer.from(data.file,'base64'),values:data.values||{},
         execute:data.execute===true,confirmation:data.confirmation,preview:data.preview,actor:user.email,

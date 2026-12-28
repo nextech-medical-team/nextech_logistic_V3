@@ -1,4 +1,4 @@
-import {shopifyLabelsRequest} from "./shopify-custom-labels.mjs";
+import {shopifyLabelsRequest,productLabelConfig} from "./shopify-custom-labels.mjs";
 import {initializeAutomaticPlatformCancellation,automaticPlatformCancellation,automaticCancellationControl} from './automatic-platform-cancellation.mjs';
 import {recoverDocumentsAndLabels} from './recovered-bl-label.mjs';
 import {priceCorrection} from './price-correction.mjs';
@@ -467,7 +467,7 @@ const server=http.createServer(async(req,res)=>{
     if(await verifyMissingOrders({p,req,res,user,permitted,body,json}))return;
     if(p==="/api/shopify/custom-labels" && req.method==="POST"){
       permitted(user,["admin","manager"]);
-      json(res,200,await shopifyLabelsRequest(await body(req),user,audit));return;
+      json(res,200,await shopifyLabelsRequest(await body(req),user,audit,await productLabelConfig(directory)));return;
     }
     if(await shopifyObservationRoutes({p,url,req,res,db,json,user,permitted}))return;
     if(await unshippedAuditRoutes({p,url,req,res,service:unshippedAudit,user,permitted,body,json}))return;

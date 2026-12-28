@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import {shopifyLabelsRequest as request,SHOPIFY_METAFIELD_EXECUTION_CONFIRMATION as confirmation} from '../src/shopify-custom-labels.mjs';
-const env={SHOPIFY_LABELS_DOMAIN:'test.myshopify.com',SHOPIFY_LABELS_CLIENT_ID:'test',SHOPIFY_LABELS_CLIENT_SECRET:'test'};
+const env={SHOPIFY_STORE_DOMAIN:'test.myshopify.com',SHOPIFY_CLIENT_ID:'test',SHOPIFY_CLIENT_SECRET:'test'};
 const run=(data)=>request(data,{email:'admin@example.invalid'},async()=>{},env);
 const input={sku:'001',values:{0:'Promo',4:'Test'}};
 function setup(t){
@@ -42,4 +42,18 @@ test('Import Excel avec doublon et zéros initiaux',async t=>{
  const file=Buffer.from(await book.xlsx.writeBuffer()).toString('base64');
  const r=await run({file,values:input.values});
  assert.equal(r.counts.would_update,1);assert.equal(r.rows[0].reference,'001');
+});
+
+test('Compte produit distinct, même boutique obligatoire',async t=>{
+ const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
+ const {tmpdir}=await import('node:os');
+ const {productLabelConfig}=await import('../src/shopify-custom-labels.mjs');
+ const dir=await mkdtemp(tmpdir()+'/labels-');
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const orders=domain=>writeFile(dir+'/shopify-readonly.json',JSON.stringify({SHOPIFY_STORE_DOMAIN:domain}));
+ await writeFile(dir+'/shopify-products.json',JSON.stringify(env));
+ await orders('other.myshopify.com');
+ await assert.rejects(productLabelConfig(dir),/ne correspond pas/);
+ await orders(env.SHOPIFY_STORE_DOMAIN);
+ assert.deepEqual(await productLabelConfig(dir),env);
 });
