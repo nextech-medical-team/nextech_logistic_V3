@@ -36,12 +36,34 @@ export function assertWholeTemuPackage(order,originals,result,packageSn){
  const allocations=parcels[0].orderSendInfoList.filter(a=>a.parentOrderSn===order.reference);
  if(allocations.length!==originals.length||originals.some(l=>allocations.filter(a=>a.orderSn===l.source_line&&Number(a.quantity)===Number(l.quantity)).length!==1))throw Error('Remplacement TEMU : contenu du colis incomplet ou différent de la commande');
 }
+// Erplain can correct an equivalent after purchase. Only reconcile a whole
+// parcel when both documents identify the same single product and quantity.
+function confirmedEquivalentUnits(order,result,items){
+ const {bc,bl}=order.erp_live;
+ if(order.partial_mode||items.size!==1||result?.packageInfoResultList?.length!==1)return;
+ const parcel=result.packageInfoResultList[0];
+ if(parcel.orderSendInfoList.some(a=>a.parentOrderSn!==order.reference))return;
+ if(!bc?.id||!bl?.id||!bl.label||bc.status!=='active'||bl.status!=='ready_to_ship')return;
+ const products=[];
+ for(const doc of [bc,bl]){
+  if(doc.external_reference!==order.reference||!Array.isArray(doc.line_items))return;
+  const rows=doc.line_items.filter(l=>l?.variant);
+  if(rows.length!==1||!rows[0].variant.id||!items.has(rows[0].variant.sku)||!positive(rows[0].quantity))return;
+  products.push(rows[0]);
+ }
+ const [a,b]=products;
+ if(String(a.variant.id)===String(b.variant.id)&&Number(a.quantity)===Number(b.quantity)){
+  items.set(b.variant.sku,Number(b.quantity));
+ }
+}
+
 export function temuPreparationLines(order,lines,result,packageSn){
  if(order?.erp_live?.equivalentOriginalLines){
   if(!order.partial_mode&&order.erp_live.equivalentRefreshedAt&&!order.erp_live.verifiedAt)throw Error('La mise à jour du BL Erplain doit être confirmée avant d’imprimer l’étiquette TEMU.');
   assertWholeTemuPackage(order,order.erp_live.equivalentOriginalLines,result,packageSn);
   const items=new Map();for(const l of lines){if(!l.target_sku||!positive(l.target_quantity))throw Error('SKU et quantité équivalents à vérifier');items.set(l.target_sku,(items.get(l.target_sku)||0)+Number(l.target_quantity));}
   if(!items.size)throw Error('Articles équivalents absents');
+  confirmedEquivalentUnits(order,result,items);
   return {reference:order.reference,scope:'colis',items:[...items].map(([sku,quantity])=>({sku,quantity:round(quantity),source:'erplain',warning:null}))};
  }
 

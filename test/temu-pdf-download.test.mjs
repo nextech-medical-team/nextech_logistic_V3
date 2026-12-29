@@ -17,3 +17,21 @@ test('never serve an invalid PDF or an already annotated document as original',a
 async function incompleteImport(){const bytes=await original(),result={packageInfoResultList:[{packageSn,trackingNumber:'XR123',orderSendInfoList:[{parentOrderSn:reference,orderSn:'line-1',quantity:1},{parentOrderSn:reference,orderSn:'line-2',quantity:1}]}]},order={id:'test-order',reference,channel:'temu',source_payload:{},erp_live:{bl:{id:1,label:'SHO00000001',status:'ready_to_ship'}},label_result:result};return {bytes,db:{async query(sql){assert.match(sql,/^SELECT/);if(sql.includes('FROM orders'))return {rows:[order]};if(sql.includes('FROM temu_label_jobs'))return {rows:[{result}]};if(sql.includes('FROM temu_label_documents'))return {rows:[{pdf:bytes,package:packageSn}]};if(sql.includes('FROM lines l'))return {rows:[{order_id:order.id,source_line:'line-1',source_sku:'SKU',quantity:1,target_sku:'SKU',target_quantity:1}]};return {rows:[]};}}};}
 test('real PDF route returns the retained PDF and a visible-warning header for an incomplete import',async()=>{const {bytes,db}=await incompleteImport(),headers={};let body;await temuRoutes({p:'/api/temu/pdf',req:{method:'GET'},url:new URL('http://test/api/temu/pdf?reference='+reference+'&package='+packageSn),db,res:{setHeader:(k,v)=>headers[k]=v,end:b=>body=b},json(){assert.fail('No JSON download');}});assert.equal(headers['Content-Type'],'application/pdf');assert.equal(headers['X-Nextech-Label-Variant'],'carrier-original');assert.match(headers['Content-Disposition'],/originale_transporteur.*\.pdf/);assert.deepEqual(body,bytes);});
 test('merged label download includes the original and reports missing preparation notes',async()=>{const {bytes,db}=await incompleteImport(),before=Buffer.from(bytes),job={};await buildLabelDownload(db,{temuReferences:[reference]},job);assert.equal(job.labels,1);assert.equal(job.pages,1);assert.match(job.items[0].problems.join(' '),/Étiquette originale du transporteur/);assert.deepEqual(bytes,before);});
+
+test('single TEMU equivalent uses the confirmed BC and BL quantity only in the PDF',async()=>{
+ const {temuPreparationLines}=await import('../src/temu-label-pdf.mjs');
+ const variant={sku:'EQUIV',id:9};
+ const bc={id:1,external_reference:reference,status:'active',line_items:[{variant,quantity:10},{variant:null,quantity:1}]};
+ const bl={id:2,external_reference:reference,label:'SHO001',status:'ready_to_ship',line_items:[{variant,quantity:10}]};
+ const order={reference,erp_live:{bc,bl,equivalentOriginalLines:[{source_line:'x',quantity:100}]}};
+ const lines=[{target_sku:variant.sku,target_quantity:100}];
+ const parcel={packageSn,orderSendInfoList:[{parentOrderSn:reference,orderSn:'x',quantity:100}]};
+ const result={packageInfoResultList:[parcel]};
+ const units=()=>temuPreparationLines(order,lines,result,packageSn).items[0].quantity;
+ assert.equal(units(),10);
+ assert.equal(lines[0].target_quantity,100);
+ order.partial_mode=true;assert.equal(units(),100);order.partial_mode=false;
+ bl.line_items[0].quantity=9;assert.equal(units(),100);bl.line_items[0].quantity=10;
+ bl.external_reference='another';assert.equal(units(),100);bl.external_reference=reference;
+ parcel.orderSendInfoList.push({parentOrderSn:'another',orderSn:'y',quantity:5});assert.equal(units(),100);
+});
