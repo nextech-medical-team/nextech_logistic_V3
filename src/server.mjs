@@ -564,7 +564,7 @@ const server=http.createServer(async(req,res)=>{
 
     if((p==='/api/dashboard/aging'||p==='/api/dashboard/aging/export')&&req.method==='GET'){
       const report=await readAgingDashboard(url.searchParams,{all:p.endsWith('/export')});
-      if(p.endsWith('/export')){res.setHeader('Content-Type','text/csv; charset=utf-8');res.setHeader('Content-Disposition','attachment; filename=commandes-48h-'+report.category+'.csv');res.end(agingCsv(report));}
+      if(p.endsWith('/export')){res.setHeader('Content-Type','text/csv; charset=utf-8');res.setHeader('Content-Disposition','attachment; filename=commandes-attente-'+report.thresholdDays+'jours-'+report.category+'.csv');res.end(agingCsv(report));}
       else json(res,200,report);return;
     }
 
