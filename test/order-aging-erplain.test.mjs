@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readErplainAging,projectErplainAging,erplainOrderAgingDashboard} from '../src/order-aging-erplain.mjs';
+import {selectOrderAging} from '../src/order-aging-dashboard.mjs';
+const now=Date.parse('2026-12-30T16:00:00Z'),ago=h=>new Date(now-h*3600000).toISOString();
+const connection=(data,hasMorePages=false)=>({data,paginatorInfo:{hasMorePages}});
+const bc=(id='bc',patch={})=>({id,label:'BC-'+id,status:'active',external_reference:'ORDER-'+id,created_at:ago(100),dated_at:'2026-12-25',account_representative:{id:10,label:'Boutique'},customer:{label:'Client fictif'},shipping_address:{country:'FR'},shipping_orders:connection([]),...patch});
+const bl=(id='bl',status='in_preparation',hours=80,parent=bc())=>({id,label:'SHO-'+id,status,created_at:ago(hours),orders:connection([parent])});
+const source=(bls=[],amazonOrders=[])=>({bls,amazonOrders,checkedAt:new Date(now).toISOString()});
+const report=(s,category='preparation',days=2)=>selectOrderAging(s,new URLSearchParams({category,days:String(days)}));
+test('Erplain BLs count independently of V3 presence, archive/simulation flags and local observation times',()=>{
+ const s=projectErplainAging(source([bl('1'),bl('2'),bl('3','ready_to_ship',80,bc('absent'))]),[{id:'local',bc_id:'bc',archived:true,simulation:true,observed_since:ago(1)}],{now});
+ assert.equal(report(s).summary.preparation.count,2);assert.equal(report(s).total,2);
+ assert.equal(report(s,'ready').total,1);assert.equal(report(s,'ready').rows[0].orderId,null);
+ assert.equal(report(s).rows[0].orderId,'local');assert.equal(report(s,'preparation',3).total,2);assert.equal(report(s,'preparation',4).total,0);
+ assert.equal(report(s).rows[0].ageHours,80);assert.match(report(s).rows[0].basis,/Création du BL Erplain/);
+});
+test('Amazon includes active BCs without BL, pending BLs on partially shipped BCs and pending parents; delivered BCs are excluded',()=>{
+ const amazon=(id,patch={})=>bc(id,{account_representative:{id:100253,label:'Amazon .fr'},...patch});
+ const noBl=amazon('empty'),sent=amazon('sent',{shipping_orders:connection([{id:'s',label:'S',status:'delivered'}])});
+ const partial=amazon('partial',{shipping_orders:connection([{id:'s',label:'S',status:'shipped'},{id:'p',label:'P',status:'in_preparation'}])});
+ const completedParent=amazon('old',{status:'completed'}),remainder=amazon('remainder',{shipping_status:'partially_shipped',shipping_orders:connection([{id:'r',label:'R',status:'delivered'}])});
+ const s=projectErplainAging(source([bl('p','in_preparation',80,partial),bl('other','ready_to_ship',80,completedParent)],[noBl,sent,partial,remainder]),[],{now});
+ const r=report(s,'amazon');assert.equal(r.total,4);assert.deepEqual(new Set(r.rows.map(x=>x.bcId)),new Set(['empty','partial','old','remainder']));
+ assert.equal(r.rows.find(x=>x.bcId==='empty').status,'without_bl');
+});
+test('unknown BL dates are visible in diagnostics, never substituted with the first local read',()=>{
+ const a=bl('bad');a.created_at=null;const b=bl('future');b.created_at='2099-01-01';
+ const r=report(projectErplainAging(source([a,b]),[],{now}));assert.equal(r.total,0);assert.equal(r.summary.preparation.unknownDate,2);
+});
+test('all root and nested relation pages are read before publishing an Erplain snapshot',async()=>{
+ const calls=[],first=bl('first');first.orders=connection([bc('a')],true);
+ const api={verify:async()=>{},request:async(q,v)=>{calls.push({q,v});assert.match(q,/^query /);assert.doesNotMatch(q,/\bmutation\b/);
+  if(q.includes('V3DashboardPendingBls'))return {ShippingOrders:v.page===1?connection([first],true):connection([bl('last','ready_to_ship')])};
+  if(q.includes('V3DashboardRelationPage'))return {ShippingOrder:{id:'first',orders:connection([bc('b')])}};
+  if(q.includes('V3DashboardAmazonOrders'))return {Orders:connection([])};
+  assert.fail(q);
+ }};
+ const s=await readErplainAging(api);assert.equal(s.bls.length,2);assert.equal(s.bls[0].orders.data.length,2);
+ assert.deepEqual(calls.filter(c=>c.q.includes('V3DashboardPendingBls')).map(c=>c.v.page),[1,2]);
+ assert.equal(calls.find(c=>c.q.includes('V3DashboardAmazonOrders')).v.where.AND[0].column,'ACCOUNT_REPRESENTATIVE_ID');
+});
+test('duplicate or truncated API pages are rejected rather than displayed as complete results',async()=>{
+ for(const root of [connection([bl()],true),{data:[bl()]}]){
+  const api={verify:async()=>{},request:async()=>({ShippingOrders:root})};
+  await assert.rejects(readErplainAging(api),/incohérente|incomplète/);
+ }
+});
+test('Amazon API query limits the scan to unshipped quantities and accepts BCs without any BL',async()=>{
+ const order=bc('amazon',{shipping_status:'not_shipped',account_representative:{id:100253,label:'Amazon .fr'}});
+ const api={verify:async()=>{},request:async(q,v)=>{
+  if(q.includes('V3DashboardPendingBls'))return {ShippingOrders:connection([])};
+  assert.deepEqual(v.where.AND[2].OR.map(p=>p.value),['not_shipped','partially_shipped']);
+  return {Orders:connection([order])};
+ }};
+ const s=await readErplainAging(api);assert.equal(report(projectErplainAging(s,[],{now}),'amazon').total,1);
+ order.shipping_status='shipped';await assert.rejects(readErplainAging(api),/hors du périmètre/);
+});
+test('concurrent category requests share one complete API read; later API failure preserves its timestamp and warns',async()=>{
+ let verifies=0,queries=0,time=now,fail=false;
+ const api={verify:async()=>{verifies++;},request:async q=>{queries++;if(fail)throw Error('Quota indisponible');return q.includes('V3DashboardPendingBls')?{ShippingOrders:connection([bl()])}:{Orders:connection([])};}};
+ const db={query:async q=>{assert.match(q,/^SELECT /);assert.doesNotMatch(q,/archived=false|simulation=false/);return {rows:[]};}};
+ const read=erplainOrderAgingDashboard(db,api,{now:()=>time});
+ const [a,b]=await Promise.all([read(new URLSearchParams()),read(new URLSearchParams('category=ready'))]);
+ assert.equal(verifies,1);assert.equal(queries,2);assert.equal(a.total,1);assert.equal(b.total,0);assert.equal(a.source,'erplain');
+ time+=60001;fail=true;const stale=await read(new URLSearchParams());assert.equal(stale.total,1);assert.equal(stale.checkedAt,a.checkedAt);assert.equal(stale.stale,true);assert.match(stale.warning,/Quota/);
+ const never=erplainOrderAgingDashboard(db,api);await assert.rejects(never(new URLSearchParams()),/Lecture Erplain impossible/);
+ const untouched=erplainOrderAgingDashboard({query:()=>assert.fail('No local fallback')},{verify:()=>assert.fail('Invalid filters do not call Erplain')});
+ await assert.rejects(untouched(new URLSearchParams('days=0')),e=>e.status===400);
+});

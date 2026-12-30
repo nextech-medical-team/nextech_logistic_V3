@@ -118,7 +118,7 @@ export function selectOrderAging(snapshot,params,{all=false}={}){
  const category=params.get('category')||'preparation';if(!['preparation','ready','amazon'].includes(category))throw Error('Catégorie du tableau de bord invalide');
  const search=(params.get('search')||'').trim().toLocaleLowerCase('fr-FR').slice(0,200);
  const overdue=snapshot.rows.filter(r=>r.ageHours>=hours);
- const summary=Object.fromEntries(['preparation','ready','amazon'].map(key=>{const rows=overdue.filter(r=>r.category===key);return [key,{count:new Set(rows.map(r=>r.orderId)).size,deliveries:rows.length,estimated:rows.filter(r=>r.estimated).length,unknownDate:snapshot.summary[key].unknownDate}];}));
+ const summary=Object.fromEntries(['preparation','ready','amazon'].map(key=>{const rows=overdue.filter(r=>r.category===key);return [key,{count:new Set(rows.map(r=>r.countKey||r.orderId)).size,deliveries:rows.length,estimated:rows.filter(r=>r.estimated).length,unknownDate:snapshot.summary[key].unknownDate}];}));
  const filtered=overdue.filter(r=>r.category===category&&(!search||[r.reference,r.bl,r.bc,r.recipient,r.manager].some(v=>String(v).toLocaleLowerCase('fr-FR').includes(search))));
  const pageSize=50,pages=Math.max(1,Math.ceil(filtered.length/pageSize)),page=Math.min(pages,Math.max(1,parseInt(params.get('page')||'1',10)||1));
  return {...snapshot,thresholdDays,thresholdHours:hours,summary,category,total:filtered.length,page,pages,pageSize,rows:all?filtered:filtered.slice((page-1)*pageSize,page*pageSize)};

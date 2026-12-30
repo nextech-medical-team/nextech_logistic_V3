@@ -98,5 +98,5 @@ groups.push(['--test','test/shopify-bc-discounts.test.mjs']);
 groups.push(['--test','test/relais-delivery-lookup.test.mjs']);
 groups.push(['--test','test/temu-eur-pricing.test.mjs']);
 groups.push(['--test','test/temu-pdf-download.test.mjs','test/temu-download-browser.test.mjs']);
-groups.push(['--test','test/order-aging-dashboard.test.mjs']);
+groups.push(['--test','test/order-aging-dashboard.test.mjs','test/order-aging-erplain.test.mjs']);
 process.exitCode=runTestGroups(groups);
