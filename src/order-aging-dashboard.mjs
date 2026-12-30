@@ -76,7 +76,7 @@ function documents(o){
  for(const d of o.partials||[])if(d.status!=='cancelled')add(d.bl);
  return [...map.values()];
 }
-export function projectOrderAging(orders,{now=Date.now()}={}){
+export function projectOrderAging(orders,{now=Date.now(),minimumHours=thresholdHours}={}){
  const rows=[],unknown={preparation:0,ready:0,amazon:0};
  for(const o of orders){
   if(o.archived||o.simulation||o.erp_live?.bc?.status==='cancelled'||o.label_status==='cancelled'||o.tracking_status==='cancelled')continue;
@@ -88,18 +88,18 @@ export function projectOrderAging(orders,{now=Date.now()}={}){
    const observed=(o.observations||[]).find(x=>String(x.bl_id)===String(b.id)&&x.status===b.status);
    const proof=dateProof([[observed?.observed_since,'Statut observé dans V3',false],[b.created_at,'Création du BL · entrée dans le statut inconnue',true],[o.source_date,'Date de commande · entrée dans le statut inconnue',true],[o.received_at,'Réception V3 · entrée dans le statut inconnue',true]],now);
    if(!proof){unknown[category]++;continue;}
-   if(proof.ageHours>=thresholdHours)rows.push({...base,...proof,id:o.id+':'+b.id+':'+category,bl:b.label||String(b.id),status:b.status,category});
+   if(proof.ageHours>=minimumHours)rows.push({...base,...proof,id:o.id+':'+b.id+':'+category,bl:b.label||String(b.id),status:b.status,category});
   }
   if(amazon(o)&&!['cancelled','unpublished'].includes(o.erp_live?.bc?.status)){
    const sent=['shipped','in_transit','delivered','delivered_simulated'].includes(o.tracking_status)||bls.length>0&&bls.every(b=>terminal.has(b.status));
    if(!active.length&&sent)continue;
    if(!orderProof){unknown.amazon++;continue;}
-   if(orderProof.ageHours>=thresholdHours)rows.push({...base,...orderProof,estimated:orderProof.basis==='Réception dans V3',id:o.id+':amazon',bl:active.map(b=>b.label).filter(Boolean).join(', ')||o.erp_live?.bl?.label||'',status:active[0]?.status||'without_bl',category:'amazon'});
+   if(orderProof.ageHours>=minimumHours)rows.push({...base,...orderProof,estimated:orderProof.basis==='Réception dans V3',id:o.id+':amazon',bl:active.map(b=>b.label).filter(Boolean).join(', ')||o.erp_live?.bl?.label||'',status:active[0]?.status||'without_bl',category:'amazon'});
   }
  }
  rows.sort((a,b)=>b.ageHours-a.ageHours||a.reference.localeCompare(b.reference)||a.id.localeCompare(b.id));
  const summary=Object.fromEntries(['preparation','ready','amazon'].map(category=>{const list=rows.filter(r=>r.category===category);return [category,{count:new Set(list.map(r=>r.orderId)).size,deliveries:list.length,estimated:list.filter(r=>r.estimated).length,unknownDate:unknown[category]}];}));
- return {checkedAt:new Date(now).toISOString(),thresholdHours,summary,rows};
+ return {checkedAt:new Date(now).toISOString(),thresholdHours:minimumHours,summary,rows};
 }
 const blFields=expression=>`jsonb_build_object('id',${expression}->>'id','label',${expression}->>'label','status',${expression}->>'status','created_at',${expression}->>'created_at')`;
 const blArray=expression=>`(SELECT coalesce(jsonb_agg(${blFields('b')}),'[]'::jsonb) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${expression})='array' THEN ${expression} ELSE '[]'::jsonb END) b)`;
@@ -108,15 +108,25 @@ export const agingOrdersSql=`SELECT orders.id,reference,recipient,channel,source
  (SELECT coalesce(jsonb_agg(jsonb_build_object('status',p.status,'bl',${blFields('p.bl')})),'[]'::jsonb) FROM partial_deliveries p WHERE p.order_id=orders.id) AS partials,
  (SELECT coalesce(jsonb_agg(jsonb_build_object('bl_id',a.bl_id,'status',a.status,'observed_since',a.observed_since)),'[]'::jsonb) FROM order_aging_observations a WHERE a.order_id=orders.id) AS observations
  FROM orders WHERE archived=false AND simulation=false`;
+function selectedDays(params){
+ const days=Number(params.get('days')??'2');
+ if(!Number.isInteger(days)||days<1||days>3650)throw Object.assign(Error('Choisir un nombre entier de jours entre 1 et 3650'),{status:400});
+ return days;
+}
 export function selectOrderAging(snapshot,params,{all=false}={}){
+ const thresholdDays=selectedDays(params),hours=thresholdDays*24;
  const category=params.get('category')||'preparation';if(!['preparation','ready','amazon'].includes(category))throw Error('Catégorie du tableau de bord invalide');
  const search=(params.get('search')||'').trim().toLocaleLowerCase('fr-FR').slice(0,200);
- const filtered=snapshot.rows.filter(r=>r.category===category&&(!search||[r.reference,r.bl,r.bc,r.recipient,r.manager].some(v=>String(v).toLocaleLowerCase('fr-FR').includes(search))));
+ const overdue=snapshot.rows.filter(r=>r.ageHours>=hours);
+ const summary=Object.fromEntries(['preparation','ready','amazon'].map(key=>{const rows=overdue.filter(r=>r.category===key);return [key,{count:new Set(rows.map(r=>r.orderId)).size,deliveries:rows.length,estimated:rows.filter(r=>r.estimated).length,unknownDate:snapshot.summary[key].unknownDate}];}));
+ const filtered=overdue.filter(r=>r.category===category&&(!search||[r.reference,r.bl,r.bc,r.recipient,r.manager].some(v=>String(v).toLocaleLowerCase('fr-FR').includes(search))));
  const pageSize=50,pages=Math.max(1,Math.ceil(filtered.length/pageSize)),page=Math.min(pages,Math.max(1,parseInt(params.get('page')||'1',10)||1));
- return {...snapshot,category,total:filtered.length,page,pages,pageSize,rows:all?filtered:filtered.slice((page-1)*pageSize,page*pageSize)};
+ return {...snapshot,thresholdDays,thresholdHours:hours,summary,category,total:filtered.length,page,pages,pageSize,rows:all?filtered:filtered.slice((page-1)*pageSize,page*pageSize)};
 }
 export function orderAgingDashboard(db){let cached,inflight;
- return async(params,options)=>{if(!cached||Date.now()-cached.at>15000){if(!inflight)inflight=(async()=>{const {rows}=await db.query(agingOrdersSql);cached={at:Date.now(),snapshot:projectOrderAging(rows)};})().finally(()=>{inflight=null;});await inflight;}return selectOrderAging(cached.snapshot,params,options);};
+ // Cache every eligible age so switching to one day can include younger orders.
+ // Apply the selected threshold to all counters before search and pagination.
+ return async(params,options)=>{selectedDays(params);if(!cached||Date.now()-cached.at>15000){if(!inflight)inflight=(async()=>{const {rows}=await db.query(agingOrdersSql);cached={at:Date.now(),snapshot:projectOrderAging(rows,{minimumHours:0})};})().finally(()=>{inflight=null;});await inflight;}return selectOrderAging(cached.snapshot,params,options);};
 }
 export function agingCsv(report){
  const labels={in_preparation:'En préparation',ready_to_ship:'Prêt à livrer',without_bl:'Sans BL'};

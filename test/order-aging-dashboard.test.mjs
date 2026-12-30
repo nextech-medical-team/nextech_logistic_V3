@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
-import {initializeOrderAging,projectOrderAging,agingDate,agingOrdersSql,selectOrderAging,agingCsv} from '../src/order-aging-dashboard.mjs';
+import {initializeOrderAging,projectOrderAging,agingDate,agingOrdersSql,selectOrderAging,agingCsv,orderAgingDashboard} from '../src/order-aging-dashboard.mjs';
 const now=Date.parse('2026-12-30T12:00:00Z'),ago=hours=>new Date(now-hours*3600000).toISOString();
 function order(patch={}){return {id:'o',reference:'ORDER-1',channel:'temu',source_date:ago(80),received_at:ago(70),erp_live:{bc:{id:'bc',label:'C1',status:'active'},bl:{id:'bl',label:'SHO1',status:'in_preparation',created_at:ago(60)}},...patch};}
 test('48h boundary uses status observations; refresh time and old purchase date cannot age a new status',()=>{
@@ -45,6 +45,30 @@ test('search, paging and CSV are consistent and neutralize spreadsheet formulas'
  const orders=Array.from({length:62},(_,i)=>order({id:String(i),reference:i?'ORDER-'+i:'=DANGER'}));const snapshot=projectOrderAging(orders,{now});
  const d=selectOrderAging(snapshot,new URLSearchParams('category=preparation&page=2'));assert.equal(d.rows.length,12);assert.equal(d.total,62);
  const found=selectOrderAging(snapshot,new URLSearchParams('category=preparation&search=DANGER'),{all:true});assert.equal(found.rows.length,1);assert.match(agingCsv(found),/"'=DANGER"/);assert.throws(()=>selectOrderAging(snapshot,new URLSearchParams('category=invalid')),/Catégorie/);
+});
+test('day threshold filters all categories and CSV at exact 24-hour boundaries',()=>{
+ const orders=[];for(const category of ['preparation','ready','amazon'])for(const hours of [23,24,47,48,71,72,96]){
+  const o=order({id:category+hours,reference:category+hours,channel:category==='amazon'?'amazon':'temu',source_date:ago(hours),received_at:ago(hours)});
+  o.erp_live=category==='amazon'?{}:{bl:{id:o.id,label:o.id,status:category==='preparation'?'in_preparation':'ready_to_ship',created_at:ago(hours)}};orders.push(o);
+ }
+ const snapshot=projectOrderAging(orders,{now,minimumHours:0});
+ for(const [days,count] of [[1,6],[2,4],[3,2],[4,1],[5,0]])for(const category of ['preparation','ready','amazon']){
+  const report=selectOrderAging(snapshot,new URLSearchParams({days:String(days),category}),{all:true});
+  assert.equal(report.total,count);assert.equal(report.thresholdHours,days*24);assert.equal(report.thresholdDays,days);
+  for(const key of ['preparation','ready','amazon'])assert.equal(report.summary[key].count,count);
+  assert.equal(agingCsv(report).split('\r\n').length,count+1);
+ }
+ assert.equal(selectOrderAging(snapshot,new URLSearchParams()).thresholdHours,48);
+ for(const days of ['','0','-1','2.5','bad','Infinity','3651'])assert.throws(()=>selectOrderAging(snapshot,new URLSearchParams({days})),e=>e.status===400);
+ const search=selectOrderAging(snapshot,new URLSearchParams('days=3&category=preparation&search=96'));assert.equal(search.total,1);assert.equal(search.summary.preparation.count,2);
+});
+test('shared cache retains younger orders when switching from a high day threshold to a lower one',async()=>{
+ const since=new Date(Date.now()-36*3600000).toISOString();let reads=0;
+ const read=orderAgingDashboard({query:async()=>{reads++;return {rows:[order({channel:'amazon',source_date:since,received_at:since,erp_live:{}})]};}});
+ assert.equal((await read(new URLSearchParams('days=4&category=amazon'))).total,0);
+ assert.equal((await read(new URLSearchParams('days=1&category=amazon'))).total,1);
+ assert.equal((await read(new URLSearchParams('category=amazon'))).total,0);assert.equal(reads,1);
+ await assert.rejects(read(new URLSearchParams('days=0')),e=>e.status===400);assert.equal(reads,1);
 });
 test('database migration records transitions, preserves unknown historical ages, and the endpoint query reads all pages without business writes',async t=>{
  const e=new PGlite();t.after(()=>e.close());const db={exec:s=>e.exec(s),query:(s,p)=>e.query(s,p)};
