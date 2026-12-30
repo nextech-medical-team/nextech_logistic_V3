@@ -24,6 +24,16 @@ test('city correction cannot overwrite imported Amazon postal code',()=>{
 });
 const refused={status:'failed',carrier:'gofo',environment:'production',failure_phase:'provider',attempts:1,creation_id:'attempt',creation_started_at:'2026-10-16T08:00:00Z',result:null,reference:null,tracking:[],error:'GOFO 200301000 : City information is incorrect',original_error:'GOFO 200301000 : City information is incorrect'};
 const db={query:async()=>({rows:[]})};
+test('Shopify city refusal permits only an explicit manual GLS fallback with complete refusal proof',async()=>{
+ const options={manualRequest:true,channel:'shopify',targetCarrier:'gls'};
+ assert.equal(await canRetryFailedCarrier(db,refused,options),true);
+ for(const targetCarrier of [null,'gofo','gls_shop'])assert.equal(await canRetryFailedCarrier(db,refused,{...options,targetCarrier}),false);
+ assert.equal(await canRetryFailedCarrier(db,refused,{...options,manualRequest:false}),false);
+ for(const patch of [{result:{}},{reference:'R'},{tracking:['T']},{attempts:2},{original_error:'Timeout'},{creation_started_at:null}])assert.equal(await canRetryFailedCarrier(db,{...refused,...patch},options),false);
+ const history={query:async()=>({rows:[{job:refused,documents:false}]})};
+ assert.equal(await hasUncertainCarrierHistory(history,'o',options),false);
+ assert.equal(await hasUncertainCarrierHistory({query:async()=>({rows:[{job:refused,documents:true}]})},'o',options),true);
+});
 test('explicit GOFO city refusal permits a fresh manual request only',async()=>{
  assert.equal(await canRetryFailedCarrier(db,refused,{manualRequest:true,channel:'amazon'}),true);
  assert.equal(await canRetryFailedCarrier(db,refused),false);

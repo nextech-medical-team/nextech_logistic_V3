@@ -1,3 +1,4 @@
+import {orderAgingDashboard,agingCsv} from './order-aging-dashboard.mjs';
 import {shopifyLabelsRequest,productLabelConfig} from "./shopify-custom-labels.mjs";
 import {initializeAutomaticPlatformCancellation,automaticPlatformCancellation,automaticCancellationControl} from './automatic-platform-cancellation.mjs';
 import {recoverDocumentsAndLabels} from './recovered-bl-label.mjs';
@@ -155,7 +156,7 @@ const deferralService=problemDeferralService(db);
 const suspensionService=orderSuspensionService(db,erplainAccount(directory,'live'));
 const platformCancellationService=manualPlatformCancellation(db,directory,suspensionService);
 const platformCancellationRefresh=platformCancellationReports(db,platformCancellationService);
-configureApiBudget(db);configureShipmentLocks(db);const cachedOrderSummary=orderSummaryCache(db);
+configureApiBudget(db);configureShipmentLocks(db);const cachedOrderSummary=orderSummaryCache(db);const readAgingDashboard=orderAgingDashboard(db);
 await db.withLocks(['schema'],()=>initializeTrackingSync(db));
 if(config.background)await db.query("UPDATE tracking_sync_runs SET status='interrupted',finished_at=now(),error='Serveur redémarré : les résultats déjà reçus sont conservés. Relancez la synchronisation.' WHERE status='running'");
 await db.withLocks(['schema'],()=>initializeMovementWatch(db));
@@ -311,7 +312,7 @@ const server=http.createServer(async(req,res)=>{
     }
 
     if(req.method==='GET'&&/^\/flags\/[A-Z]{2}\.svg$/.test(p)){try{const bytes=await readFile(path.join(root,'public',p.slice(1)));res.writeHead(200,{'Content-Type':'image/svg+xml','Cache-Control':'public,max-age=86400'});res.end(bytes);}catch{res.writeHead(404);res.end();}return;}
-    if(req.method==='GET'&&['/','/temu-download.js','/amazon-delivery-settings.js','/unshipped-audit.js','/unshipped-audit.css','/manual-platform-cancellation.js','/price-verification.css','/price-verification.js','/missing-orders-verification.js','/stock-information.js','/receptions.html','/receipt-recovery.js','/receipt-recovery.css','/movement-watch.js','/platform-observations.css','/tracking-sync.js','/temu-excel-import.js','/temu-excel-preparation.js','/tracking-sync.css','/order-suspension.js','/problem-deferral.js','/order-suspension.css','/lecture-shopify.js','/temu-reading.js','/temu-reading.css','/equivalence-catalog.js','/equivalence-import.js','/v2-followup.js','/label-sku-copy.js','/migration-preparation.js','/signup.js','/live-events.js','/import-safety.js','/order-priority.js','/erplain-refresh.js','/lifecycle-ui.js','/comments-1030.js','/margins.js','/purchases.js','/comments-october.js','/diagnostics.js','/compact-problems.js','/shopify-rules.js','/comments-1651.js','/comments-2005.js','/problem-corrections.js','/import-corrections.js','/app.js','/workspace.js','/review.js','/partial.js','/temu.js','/improvements.js','/parity-audit.json','/style.css'].includes(p)){
+    if(req.method==='GET'&&['/','/order-aging-dashboard.js','/order-aging-dashboard.css','/temu-download.js','/amazon-delivery-settings.js','/unshipped-audit.js','/unshipped-audit.css','/manual-platform-cancellation.js','/price-verification.css','/price-verification.js','/missing-orders-verification.js','/stock-information.js','/receptions.html','/receipt-recovery.js','/receipt-recovery.css','/movement-watch.js','/platform-observations.css','/tracking-sync.js','/temu-excel-import.js','/temu-excel-preparation.js','/tracking-sync.css','/order-suspension.js','/problem-deferral.js','/order-suspension.css','/lecture-shopify.js','/temu-reading.js','/temu-reading.css','/equivalence-catalog.js','/equivalence-import.js','/v2-followup.js','/label-sku-copy.js','/migration-preparation.js','/signup.js','/live-events.js','/import-safety.js','/order-priority.js','/erplain-refresh.js','/lifecycle-ui.js','/comments-1030.js','/margins.js','/purchases.js','/comments-october.js','/diagnostics.js','/compact-problems.js','/shopify-rules.js','/comments-1651.js','/comments-2005.js','/problem-corrections.js','/import-corrections.js','/app.js','/workspace.js','/review.js','/partial.js','/temu.js','/improvements.js','/parity-audit.json','/style.css'].includes(p)){
 
       const file=p==='/'?'index.html':p.slice(1);res.setHeader('Content-Type',p.endsWith('.json')?'application/json':p.endsWith('.js')?'text/javascript':p.endsWith('.css')?'text/css':'text/html; charset=utf-8');res.end(await readFile(path.join(root,'public',file)));return;
 
@@ -559,6 +560,12 @@ const server=http.createServer(async(req,res)=>{
 
       const token=req.headers.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('v3session='))?.slice(10);await db.query('DELETE FROM sessions WHERE token=$1',[tokenHash(token||'')]);res.setHeader('Set-Cookie','v3session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');json(res,200,{ok:true});return;
 
+    }
+
+    if((p==='/api/dashboard/aging'||p==='/api/dashboard/aging/export')&&req.method==='GET'){
+      const report=await readAgingDashboard(url.searchParams,{all:p.endsWith('/export')});
+      if(p.endsWith('/export')){res.setHeader('Content-Type','text/csv; charset=utf-8');res.setHeader('Content-Disposition','attachment; filename=commandes-48h-'+report.category+'.csv');res.end(agingCsv(report));}
+      else json(res,200,report);return;
     }
 
     if(p==='/api/dashboard'&&req.method==='GET'){

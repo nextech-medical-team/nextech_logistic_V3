@@ -1,3 +1,4 @@
+import {initializeOrderAging} from './order-aging-dashboard.mjs';
 import {installCarrierAttemptProof} from './carrier-attempt-proof.mjs';
 import {installCarrierQuotaColumns,recoverLegacyCarrierQuota} from './carrier-erplain-quota.mjs';
 import {initializeOperations} from './runtime.mjs';
@@ -51,6 +52,16 @@ export async function initializeAppSchema(db,initializers,{background=false}={})
     if(!orders_ready||!partials_ready)return;
     await initializeOrderLookup(tx);
     await tx.query('INSERT INTO schema_migrations(version) VALUES($1)',[orderLookupVersion]);
+   });
+  }
+  if(!(await db.query('SELECT version FROM schema_migrations WHERE version=$1',['order-aging-dashboard-20261230-1'])).rows.length){
+   await db.transaction(async tx=>{
+    const {rows:[{orders_ready,partials_ready}]}=await tx.query(`SELECT
+     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('orders') AND attname='erp_live' AND NOT attisdropped) AS orders_ready,
+     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('partial_deliveries') AND attname='bl' AND NOT attisdropped) AS partials_ready`);
+    if(!orders_ready||!partials_ready)return;
+    await initializeOrderAging(tx);
+    await tx.query('INSERT INTO schema_migrations(version) VALUES($1)',['order-aging-dashboard-20261230-1']);
    });
   }
  });
