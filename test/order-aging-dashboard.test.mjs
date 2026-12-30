@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {PGlite} from '@electric-sql/pglite';
+import {initializeOrderAging,projectOrderAging,agingDate,agingOrdersSql,selectOrderAging,agingCsv} from '../src/order-aging-dashboard.mjs';
+const now=Date.parse('2026-12-30T12:00:00Z'),ago=hours=>new Date(now-hours*3600000).toISOString();
+function order(patch={}){return {id:'o',reference:'ORDER-1',channel:'temu',source_date:ago(80),received_at:ago(70),erp_live:{bc:{id:'bc',label:'C1',status:'active'},bl:{id:'bl',label:'SHO1',status:'in_preparation',created_at:ago(60)}},...patch};}
+test('48h boundary uses status observations; refresh time and old purchase date cannot age a new status',()=>{
+ for(const [hours,expected] of [[47.99,0],[48,1],[49,1]]){
+  const o=order({observations:[{bl_id:'bl',status:'in_preparation',observed_since:ago(hours)}]});const r=projectOrderAging([o],{now});assert.equal(r.rows.length,expected);if(expected)assert.equal(r.rows[0].estimated,false);
+ }
+ const changed=order({observations:[{bl_id:'bl',status:'ready_to_ship',observed_since:ago(100)}]});assert.equal(projectOrderAging([changed],{now}).rows[0].basis,'Création du BL · entrée dans le statut inconnue');
+});
+test('historical age is explicitly estimated and invalid/future dates are never overdue',()=>{
+ const result=projectOrderAging([order()],{now});assert.equal(result.summary.preparation.estimated,1);assert.equal(result.rows[0].ageHours,60);
+ const o=order({source_date:'bad',received_at:'2099-01-01',erp_live:{bl:{id:'bl',status:'in_preparation',created_at:'bad'}}});const d=projectOrderAging([o],{now});assert.equal(d.rows.length,0);assert.equal(d.summary.preparation.unknownDate,1);
+ assert.equal(agingDate('31/02/26'),null);assert.equal(agingDate('28/12/2026'),Date.parse('2026-12-27T23:00:00Z'));assert.equal(agingDate('2026-07-01'),Date.parse('2026-06-30T22:00:00Z'));
+});
+test('pending second BL is included even when the main shipment was delivered, with unique-order counts',()=>{
+ const o=order({tracking_status:'delivered',channel:'amazon',erp_live:{bc:{status:'active'},bl:{id:'sent',status:'delivered'},documentSource:{shippingOrders:[{id:'b2',label:'SHO2',status:'ready_to_ship',created_at:ago(60)},{id:'b3',status:'ready_to_ship',created_at:ago(55)}]}}});
+ const r=projectOrderAging([o],{now});assert.equal(r.summary.ready.count,1);assert.equal(r.summary.ready.deliveries,2);assert.equal(r.summary.amazon.count,1);
+});
+test('Amazon includes orders without BL and imported Amazon managers; completed/cancelled/archived/simulated orders are excluded',()=>{
+ const unprepared=order({channel:'amazon',erp_live:{},id:'a'}),imported=order({channel:'erplain',id:'b'});imported.erp_live.bc.account_representative={id:100253,label:'Amazon .fr'};
+ const excluded=[order({archived:true}),order({simulation:true}),order({tracking_status:'cancelled'}),order({label_status:'cancelled'}),order({channel:'amazon',tracking_status:'delivered',erp_live:{bl:{id:'b',status:'delivered'}}}),order({channel:'amazon',erp_live:{bc:{status:'cancelled'}}})];
+ const d=projectOrderAging([unprepared,imported,...excluded],{now});assert.equal(d.summary.amazon.count,2);assert.equal(d.summary.preparation.count,1);
+});
+test('search, paging and CSV are consistent and neutralize spreadsheet formulas',()=>{
+ const orders=Array.from({length:62},(_,i)=>order({id:String(i),reference:i?'ORDER-'+i:'=DANGER'}));const snapshot=projectOrderAging(orders,{now});
+ const d=selectOrderAging(snapshot,new URLSearchParams('category=preparation&page=2'));assert.equal(d.rows.length,12);assert.equal(d.total,62);
+ const found=selectOrderAging(snapshot,new URLSearchParams('category=preparation&search=DANGER'),{all:true});assert.equal(found.rows.length,1);assert.match(agingCsv(found),/"'=DANGER"/);assert.throws(()=>selectOrderAging(snapshot,new URLSearchParams('category=invalid')),/Catégorie/);
+});
+test('database migration records transitions, preserves unknown historical ages, and the endpoint query reads all pages without business writes',async t=>{
+ const e=new PGlite();t.after(()=>e.close());const db={exec:s=>e.exec(s),query:(s,p)=>e.query(s,p)};
+ await e.exec(`CREATE TABLE orders(id text PRIMARY KEY,reference text,recipient text,channel text,source_date text,received_at timestamptz,archived boolean DEFAULT false,simulation boolean DEFAULT false,label_status text,tracking_status text,issue text,address jsonb,suspension jsonb,erp_live jsonb);CREATE TABLE partial_deliveries(id text PRIMARY KEY,order_id text REFERENCES orders(id),status text,bl jsonb);`);
+ const o=order();await e.query("INSERT INTO orders(id,reference,channel,source_date,received_at,erp_live) VALUES('o','ORDER-1','temu',$1,$2,$3)",[o.source_date,o.received_at,JSON.stringify(o.erp_live)]);
+ await initializeOrderAging(db);
+ const read=async()=>((await e.query("SELECT * FROM order_aging_observations WHERE order_id='o' AND bl_id='bl'")).rows[0]);assert.equal((await read()).observed_since,null);
+ await e.query("UPDATE orders SET erp_live=erp_live||'{\"verifiedAt\":\"2026-12-30T12:00:00Z\"}' WHERE id='o'");assert.equal((await read()).observed_since,null);
+ await e.query("UPDATE orders SET erp_live=jsonb_set(erp_live,'{bl,status}','\"ready_to_ship\"') WHERE id='o'");const first=await read();assert.equal(first.status,'ready_to_ship');assert(first.observed_since);
+ await e.query("UPDATE orders SET erp_live=erp_live||'{\"verifiedAt\":\"2026-12-30T12:05:00Z\"}' WHERE id='o'");assert.deepEqual((await read()).observed_since,first.observed_since);
+ await e.query("INSERT INTO partial_deliveries VALUES('d','o','ready',$1)",[JSON.stringify({id:'second',label:'SHO2',status:'in_preparation'})]);assert.equal((await e.query("SELECT status FROM order_aging_observations WHERE bl_id='second'")).rows[0].status,'in_preparation');
+ const rows=(await e.query(agingOrdersSql)).rows;assert.equal(rows.length,1);assert.equal(rows[0].partials[0].bl.label,'SHO2');assert.equal(rows[0].observations.length,2);
+ assert.deepEqual(rows[0].erp_live.bl.status,'ready_to_ship');assert.equal((await e.query('SELECT count(*)::int n FROM orders')).rows[0].n,1);
+});
