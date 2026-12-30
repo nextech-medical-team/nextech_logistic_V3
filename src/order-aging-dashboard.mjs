@@ -62,13 +62,18 @@ function amazon(order){return order.channel==='amazon'||String(order.erp_live?.b
 function dateProof(candidates,now){for(const [value,basis,estimated] of candidates){const time=agingDate(value);if(time!==null&&time<=now)return {since:new Date(time).toISOString(),ageHours:Math.floor((now-time)/HOUR),basis,estimated};}return null;}
 function documents(o){
  const map=new Map();
- const add=b=>{if(b?.id&&!map.has(String(b.id)))map.set(String(b.id),b);};
- // Explicit delivery records are scoped to their own BL, including a pending
- // second BL when the primary shipment is already delivered.
- for(const d of o.partials||[])if(d.status!=='cancelled')add(d.bl);
- add(o.erp_live?.bl);
+ const add=b=>{
+  if(!b?.id)return;
+  const previous=map.get(String(b.id));
+  if(!previous||!terminal.has(previous.status)&&terminal.has(b.status))map.set(String(b.id),b);
+ };
+ // Erplain's documentary snapshot takes precedence over preparation copies.
+ // A terminal observation for the same BL must not become pending again merely
+ // because another local copy is stale. Other pending BLs remain independent.
  for(const b of o.erp_live?.documentSource?.shippingOrders||[])add(b);
  for(const b of o.erp_live?.bc?.shipping_orders?.data||[])add(b);
+ add(o.erp_live?.bl);
+ for(const d of o.partials||[])if(d.status!=='cancelled')add(d.bl);
  return [...map.values()];
 }
 export function projectOrderAging(orders,{now=Date.now()}={}){

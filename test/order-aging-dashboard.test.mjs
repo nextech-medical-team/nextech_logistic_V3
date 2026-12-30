@@ -19,6 +19,23 @@ test('pending second BL is included even when the main shipment was delivered, w
  const o=order({tracking_status:'delivered',channel:'amazon',erp_live:{bc:{status:'active'},bl:{id:'sent',status:'delivered'},documentSource:{shippingOrders:[{id:'b2',label:'SHO2',status:'ready_to_ship',created_at:ago(60)},{id:'b3',status:'ready_to_ship',created_at:ago(55)}]}}});
  const r=projectOrderAging([o],{now});assert.equal(r.summary.ready.count,1);assert.equal(r.summary.ready.deliveries,2);assert.equal(r.summary.amazon.count,1);
 });
+test('terminal Erplain statuses override stale preparation copies for that BL only',()=>{
+ for(const status of ['delivered','shipped','completed','cancelled','closed']){
+  const stale={id:1931500,label:'SHO00745935',status:'ready_to_ship',created_at:ago(100)};
+  const fresh={...stale,id:String(stale.id),status};
+  for(const source of ['snapshot','bc','primary','partial']){
+   const o=order({channel:'amazon',partials:[{status:'ready',bl:stale}],erp_live:{bc:{status:'active',shipping_orders:{data:source==='bc'?[fresh]:[]}},bl:source==='primary'?fresh:stale,documentSource:{shippingOrders:source==='snapshot'?[fresh]:[]}}});
+   if(source==='partial')o.partials.unshift({status:'ready',bl:fresh});
+   let r=projectOrderAging([o],{now});assert.equal(r.summary.ready.count,0,source+' '+status);assert.equal(r.summary.amazon.count,0,source+' '+status);
+   o.partials.push({status:'ready',bl:{id:'independent',label:'SHO-REMAINING',status:'ready_to_ship',created_at:ago(60)}});
+   r=projectOrderAging([o],{now});assert.equal(r.summary.ready.deliveries,1);assert.equal(r.rows.find(x=>x.category==='ready').bl,'SHO-REMAINING');assert.equal(r.summary.amazon.count,1);
+  }
+ }
+});
+test('documentary snapshot resolves nonterminal status conflicts without duplicating a BL',()=>{
+ const o=order();o.erp_live.documentSource={shippingOrders:[{...o.erp_live.bl,status:'ready_to_ship'}]};o.partials=[{status:'ready',bl:o.erp_live.bl}];
+ const r=projectOrderAging([o],{now});assert.equal(r.summary.preparation.count,0);assert.equal(r.summary.ready.deliveries,1);
+});
 test('Amazon includes orders without BL and imported Amazon managers; completed/cancelled/archived/simulated orders are excluded',()=>{
  const unprepared=order({channel:'amazon',erp_live:{},id:'a'}),imported=order({channel:'erplain',id:'b'});imported.erp_live.bc.account_representative={id:100253,label:'Amazon .fr'};
  const excluded=[order({archived:true}),order({simulation:true}),order({tracking_status:'cancelled'}),order({label_status:'cancelled'}),order({channel:'amazon',tracking_status:'delivered',erp_live:{bl:{id:'b',status:'delivered'}}}),order({channel:'amazon',erp_live:{bc:{status:'cancelled'}}})];

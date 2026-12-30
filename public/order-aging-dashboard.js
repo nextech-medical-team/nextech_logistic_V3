@@ -1,6 +1,6 @@
 (()=>{
- const nav=document.createElement('button');nav.type='button';nav.dataset.view='aging-dashboard';nav.textContent='Tableau de bord · 48 h';document.querySelector('[data-view="orders"]').after(nav);
- addView('aging-dashboard',`<div class="aging-heading"><div><h2>Commandes à traiter depuis 48 h</h2><p>Repérez les commandes en attente et ouvrez leur fiche pour intervenir.</p></div><button type="button" id="aging-refresh">Actualiser</button></div>
+ const nav=document.createElement('button');nav.type='button';nav.dataset.view='aging-dashboard';nav.textContent='Commandes en attente · 48 h';document.querySelector('[data-view="orders"]').after(nav);
+ addView('aging-dashboard',`<div class="aging-heading"><div><h2>Commandes en attente · 48 h et plus</h2><p>Repérez les commandes en attente et ouvrez leur fiche pour intervenir.</p></div><button type="button" id="aging-refresh">Actualiser</button></div>
  <div class="aging-cards" id="aging-cards" aria-label="Catégories de commandes en attente">
  <button type="button" data-aging-category="preparation" aria-pressed="true"><span>En préparation</span><strong>—</strong><span>48 h et plus</span><small></small></button>
  <button type="button" data-aging-category="ready" aria-pressed="false"><span>Prêtes à livrer</span><strong>—</strong><span>48 h et plus</span><small></small></button>
@@ -31,7 +31,7 @@
   }catch(e){if(token===sequence&&e.name!=='AbortError'){$('aging-error').hidden=false;$('aging-error').textContent='Actualisation impossible : '+(e.message||e)+'. Les dernières données affichées peuvent être anciennes.';$('aging-export').removeAttribute('href');$('aging-export').setAttribute('aria-disabled','true');}}
   finally{if(token===sequence){$('aging-refresh').disabled=false;if(currentView==='aging-dashboard')timer=setTimeout(()=>{if(document.visibilityState==='visible')load();},60000);}}
  }
- const previous=show;show=async function(view){stop();if(view!=='aging-dashboard')return previous(view);currentView=view;document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-aging-dashboard');document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('title').textContent='Tableau de bord · 48 h';await load();};
+ const previous=show;show=async function(view){stop();if(view!=='aging-dashboard')return previous(view);currentView=view;document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-aging-dashboard');document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));$('title').textContent='Commandes en attente · 48 h';await load();};
  nav.onclick=()=>show('aging-dashboard');$('aging-refresh').onclick=load;
  document.querySelectorAll('[data-aging-category]').forEach(button=>button.onclick=()=>{category=button.dataset.agingCategory;page=1;load();});
  $('aging-search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{page=1;if(currentView==='aging-dashboard')load();},250);};

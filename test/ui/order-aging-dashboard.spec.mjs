@@ -7,7 +7,7 @@ const snapshot=projectOrderAging(orders,{now});
 for(const [name,viewport] of [['desktop',{width:1440,height:1000}],['mobile',{width:390,height:844}]])test('48h dashboard categories, search, CSV and read-only navigation '+name,async({page})=>{
  await page.setViewportSize(viewport);const errors=[],calls=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route(/\/api\/dashboard\/aging(?:\?|$)/,async route=>{calls.push(route.request().method());await route.fulfill({json:selectOrderAging(snapshot,new URL(route.request().url()).searchParams)});});
- await page.goto('/');await expect(page.locator('#identity')).toContainText('isolated');await page.getByRole('button',{name:'Tableau de bord · 48 h',exact:true}).click();
+ await page.goto('/');await expect(page.locator('#identity')).toContainText('isolated');await page.getByRole('button',{name:'Commandes en attente · 48 h',exact:true}).click();
  await expect(page.locator('#view-aging-dashboard')).toBeVisible();await expect(page.locator('#aging-updated')).toContainText('Données V3');
  await expect(page.locator('[data-aging-category="preparation"] strong')).toHaveText('41');await expect(page.locator('#aging-count')).toContainText('41 ligne');
  await page.locator('[data-aging-category="ready"]').click();await expect(page.locator('#aging-count')).toContainText('21 ligne');await expect(page.locator('#aging-rows')).toContainText('Prêt à livrer');await expect(page.locator('#aging-rows img')).toHaveCount(0);

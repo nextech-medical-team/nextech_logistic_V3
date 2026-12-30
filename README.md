@@ -4,7 +4,7 @@ Sources Node.js24 de l'application. `npm ci --ignore-scripts`, `npm run check` e
 
 ### Tableau de bord des commandes de 48 h et plus
 
-Le menu **Tableau de bord · 48 h** présente les commandes en préparation, les BL prêts à livrer et les commandes Amazon encore à expédier, y compris celles sans BL. Les compteurs ouvrent les listes correspondantes : recherche, export CSV et accès aux fiches commandes. La vue utilise les données enregistrées dans V3 et se rafraîchit chaque minute lorsqu'elle est visible.
+Le menu **Commandes en attente · 48 h** présente les commandes en préparation, les BL prêts à livrer et les commandes Amazon encore à expédier, y compris celles sans BL. Les compteurs ouvrent les listes correspondantes : recherche, export CSV et accès aux fiches commandes. La vue utilise les données enregistrées dans V3 et se rafraîchit chaque minute lorsqu'elle est visible.
 
 Pour les statuts de BL, une migration additive conserve les changements observés dans V3 sans remettre le délai à zéro lors d'une simple actualisation. Les dates de transition historiques inconnues restent inconnues : la création du BL, la date de commande ou la réception V3 servent alors d'estimation explicitement indiquée sur chaque ligne. Amazon utilise l'ancienneté de la commande. Le seuil est de 48 heures calendaires ; les dates sans heure sont interprétées à minuit, heure de Paris. Les commandes archivées, annulées et les simulations sont exclues ; une livraison partielle en attente reste visible si le BL principal est déjà livré.
 
