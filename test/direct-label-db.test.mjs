@@ -4,7 +4,7 @@ import {PGlite} from '@electric-sql/pglite';
 import {queueLabelFromBl} from '../src/direct-label.mjs';
 import {initializeCarrierJobs,createCarrierWorkers} from '../src/carrier-jobs.mjs';
 import {initializeAppSchema} from '../src/schema-startup.mjs';
-for(const definitiveRefusal of [false,true])test('BL direct : SQL réel, création unique, PDF récupéré malgré fiscalité/hold; GOFO refusal='+definitiveRefusal,async()=>{
+for(const [definitiveRefusal,channel] of [[false,'amazon'],[true,'amazon'],[true,'shopify']])test('BL direct : SQL réel, création unique, PDF récupéré malgré fiscalité/hold; GOFO refusal='+definitiveRefusal+' channel='+channel,async()=>{
  const engine=new PGlite();await engine.waitReady;
  const wrap=e=>({exec:s=>e.exec(s),query:(s,p=[])=>e.query(s,p)});
  const db={...wrap(engine),transaction:fn=>engine.transaction(tx=>fn(wrap(tx))),recoverInterrupted:false};
@@ -14,6 +14,7 @@ for(const definitiveRefusal of [false,true])test('BL direct : SQL réel, créati
  await db.query("INSERT INTO orders(id,channel,reference,carrier,address,erp_live,label_status,weight_kg,parcel_count) VALUES('o','amazon','SYNTHETIC','gofo',$1,$2,'simulated',1,1)",[JSON.stringify({name:'Synthetic',street:'1 rue Test',city:'Paris',postal:'75001',country:'FR'}),JSON.stringify({bl:{id:1902751,status:'ready_to_ship'},pricing:{status:'blocked'}})]);
  await db.query("INSERT INTO carrier_jobs(order_id,carrier,status,environment,attempts,error) VALUES('o','gofo','failed','production',1,'Préparation modifiée depuis la validation du BL : recontrôler')");
  if(definitiveRefusal){
+  await db.query('UPDATE orders SET channel=$1',[channel]);
   await db.query("UPDATE carrier_jobs SET error=$1,original_error=$1,creation_id='old-attempt',creation_started_at=now(),failure_phase='provider'",['GOFO 200301000 : City information is incorrect']);
   await db.query("UPDATE orders SET carrier='gls'");
  }

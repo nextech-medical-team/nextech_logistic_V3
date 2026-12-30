@@ -41,7 +41,7 @@ export function provesLegacyPreflight(job,audit){
  &&Date.parse(p.previousFailureAt)<Date.parse(p.validationAt)
  &&new Date(job.updated_at).getTime()===new Date(audit.created_at).getTime();
 }
-export async function canRetryFailedCarrier(db,job,{manualRequest=false,channel=null}={}){
+export async function canRetryFailedCarrier(db,job,{manualRequest=false,channel=null,targetCarrier=null}={}){
  // An explicit GOFO city/postcode rejection means no shipment was accepted.
  // A fresh human request may retry the still-unshipped BL with the selected
  // fallback carrier; keep the guard limited to these definitive responses.
@@ -52,7 +52,9 @@ export async function canRetryFailedCarrier(db,job,{manualRequest=false,channel=
  &&gofoDestinationRefusal.test(job.original_error||'')&&job.error===job.original_error)return true;
  // GOFO's explicit city-validation refusal is not an uncertain shipment.
  // Require its original persisted provider failure and a fresh manual request.
- if(channel==='amazon'&&manualRequest&&job?.status==='failed'&&job.carrier==='gofo'&&job.environment==='production'
+ // Shopify additionally requires a deliberate switch to GLS; automatic retry
+ // and another GOFO attempt remain blocked.
+ if((channel==='amazon'||channel==='shopify'&&targetCarrier==='gls')&&manualRequest&&job?.status==='failed'&&job.carrier==='gofo'&&job.environment==='production'
  &&job.failure_phase==='provider'&&job.attempts===1&&job.creation_id
  &&Number.isFinite(Date.parse(job.creation_started_at))&&noCreationEvidence(job)
  &&job.original_error==='GOFO 200301000 : City information is incorrect'
@@ -79,11 +81,11 @@ export async function canRetryFailedCarrier(db,job,{manualRequest=false,channel=
  ORDER BY created_at DESC`,[job.order_id,job.updated_at]);
  return rows.some(a=>provesLegacyPreflight(job,a)||provesImportedFieldsPreflight(job,a)||provesClearedImportedPreflight(job,a));
 }
-export async function hasUncertainCarrierHistory(db,id,{manualRequest=false,channel=null}={}){
+export async function hasUncertainCarrierHistory(db,id,{manualRequest=false,channel=null,targetCarrier=null}={}){
  const {rows}=await db.query(`SELECT h.id,h.job,
  EXISTS(SELECT 1 FROM carrier_label_history_documents d WHERE d.history_id=h.id) AS documents
  FROM carrier_label_history h WHERE h.order_id=$1 FOR SHARE`,[id]);
- for(const h of rows)if(h.documents||!await canRetryFailedCarrier(db,h.job,{manualRequest,channel}))return true;
+ for(const h of rows)if(h.documents||!await canRetryFailedCarrier(db,h.job,{manualRequest,channel,targetCarrier}))return true;
  return false;
 }
 export async function markCarrierCreationStarted(db,id){
