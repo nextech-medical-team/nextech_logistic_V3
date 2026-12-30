@@ -1,4 +1,5 @@
-import {orderAgingDashboard,agingCsv} from './order-aging-dashboard.mjs';
+import {agingCsv} from './order-aging-dashboard.mjs';
+import {erplainOrderAgingDashboard} from './order-aging-erplain.mjs';
 import {shopifyLabelsRequest,productLabelConfig} from "./shopify-custom-labels.mjs";
 import {initializeAutomaticPlatformCancellation,automaticPlatformCancellation,automaticCancellationControl} from './automatic-platform-cancellation.mjs';
 import {recoverDocumentsAndLabels} from './recovered-bl-label.mjs';
@@ -156,7 +157,7 @@ const deferralService=problemDeferralService(db);
 const suspensionService=orderSuspensionService(db,erplainAccount(directory,'live'));
 const platformCancellationService=manualPlatformCancellation(db,directory,suspensionService);
 const platformCancellationRefresh=platformCancellationReports(db,platformCancellationService);
-configureApiBudget(db);configureShipmentLocks(db);const cachedOrderSummary=orderSummaryCache(db);const readAgingDashboard=orderAgingDashboard(db);
+configureApiBudget(db);configureShipmentLocks(db);const cachedOrderSummary=orderSummaryCache(db);const readAgingDashboard=erplainOrderAgingDashboard(db,erplainAccount(directory,'source'));
 await db.withLocks(['schema'],()=>initializeTrackingSync(db));
 if(config.background)await db.query("UPDATE tracking_sync_runs SET status='interrupted',finished_at=now(),error='Serveur redémarré : les résultats déjà reçus sont conservés. Relancez la synchronisation.' WHERE status='running'");
 await db.withLocks(['schema'],()=>initializeMovementWatch(db));
@@ -564,6 +565,7 @@ const server=http.createServer(async(req,res)=>{
 
     if((p==='/api/dashboard/aging'||p==='/api/dashboard/aging/export')&&req.method==='GET'){
       const report=await readAgingDashboard(url.searchParams,{all:p.endsWith('/export')});
+      if(p.endsWith('/export')&&report.stale){json(res,503,{error:'Export indisponible : actualiser les statuts Erplain avant de télécharger.'});return;}
       if(p.endsWith('/export')){res.setHeader('Content-Type','text/csv; charset=utf-8');res.setHeader('Content-Disposition','attachment; filename=commandes-attente-'+report.thresholdDays+'jours-'+report.category+'.csv');res.end(agingCsv(report));}
       else json(res,200,report);return;
     }

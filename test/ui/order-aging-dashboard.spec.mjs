@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 import fs from 'node:fs';
 import {projectOrderAging,selectOrderAging} from '../../src/order-aging-dashboard.mjs';
+import {projectErplainAging} from '../../src/order-aging-erplain.mjs';
 const now=Date.parse('2026-12-30T12:00:00Z'),since=hours=>new Date(now-hours*3600000).toISOString();
 const orders=Array.from({length:62},(_,i)=>({id:'age-'+i,reference:i?'AGING-'+String(i).padStart(3,'0'):'<img src=x onerror=alert(1)>',channel:i%2?'amazon':'temu',recipient:'Client fictif',source_date:since(100),erp_live:{bc:{label:'C-AGING',status:'active'},bl:{id:'bl-'+i,label:'SHO-'+i,status:i%3?'in_preparation':'ready_to_ship',created_at:since(65+i)}}}));
 const snapshot=projectOrderAging(orders,{now,minimumHours:0});
@@ -23,11 +24,20 @@ for(const [name,viewport] of [['desktop',{width:1440,height:1000}],['mobile',{wi
  await page.locator('#aging-days').fill('5');await expect(page.locator('[data-aging-category="preparation"] strong')).toHaveText('5');await expect(page.locator('[data-aging-category="ready"] strong')).toHaveText('2');await expect(page.locator('[data-aging-category="amazon"] strong')).toHaveText('0');
  await page.locator('[data-aging-category="amazon"]').click();await expect(page.locator('#aging-rows')).toContainText('Aucune commande de 5 jours et plus');await expect(page.locator('#aging-export')).toHaveAttribute('href',/days=5/);
  await page.locator('#aging-refresh').click();await expect(page.locator('#aging-title')).toContainText('5 jours et plus');await expect(page.locator('#aging-days')).toHaveValue('5');
- await page.getByText('Comment le délai est-il calculé ?', {exact:true}).click();await expect(page.locator('.aging-method')).toContainText('délai est estimé');
+ await page.getByText('Comment le délai est-il calculé ?', {exact:true}).click();await expect(page.locator('.aging-method')).toContainText('ce délai est signalé comme estimé');
  fs.mkdirSync('proofs',{recursive:true});await page.screenshot({path:'proofs/dashboard-48h-'+name+'.png',fullPage:true});
  const fits=await page.locator('#view-aging-dashboard').evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth+1);expect(fits).toBe(true);expect(calls.every(m=>m==='GET')).toBe(true);expect(errors).toEqual([]);
 });
 test('dashboard read failure is visible and CSV is disabled',async({page})=>{
  await page.route(/\/api\/dashboard\/aging(?:\?|$)/,r=>r.fulfill({status:503,json:{error:'Lecture interrompue'}}));
  await page.goto('/');await expect(page.locator('#identity')).toContainText('isolated');await page.evaluate(()=>show('aging-dashboard'));await expect(page.locator('#aging-error')).toContainText('Lecture interrompue');await expect(page.locator('#aging-export')).not.toHaveAttribute('href',/.+/);
+});
+test('direct Erplain BLs without V3 records remain visible and stale API data is clearly identified',async({page})=>{
+ const parent={id:123,label:'BC-123',status:'active',external_reference:'EXTERNAL',account_representative:{label:'Boutique'}};
+ const s=projectErplainAging({bls:[1,2].map(id=>({id,label:'SHO-'+id,status:'in_preparation',created_at:since(80),orders:{data:[parent]}})),amazonOrders:[],checkedAt:new Date(now).toISOString()},[],{now});let stale=false;
+ await page.route(/\/api\/dashboard\/aging(?:\?|$)/,async r=>r.fulfill({json:{...selectOrderAging(s,new URL(r.request().url()).searchParams),stale,warning:stale?'Quota Erplain indisponible':undefined}}));
+ await page.goto('/');await expect(page.locator('#identity')).toContainText('isolated');await page.getByRole('button',{name:'Commandes en attente',exact:true}).click();
+ await expect(page.locator('[data-aging-category="preparation"] strong')).toHaveText('2');await expect(page.locator('#aging-updated')).toContainText('Statuts Erplain');await expect(page.locator('#aging-updated')).toContainText('2 BL parcourus');
+ await expect(page.locator('#aging-rows [data-aging-order]')).toHaveCount(0);await expect(page.locator('#aging-rows')).toContainText('Fiche V3 non rattachée');await expect(page.locator('#aging-rows a').first()).toHaveAttribute('href','https://go.erplain.app/sales/orders/123/view/info');
+ stale=true;await page.locator('#aging-refresh').click();await expect(page.locator('#aging-error')).toContainText('Quota Erplain indisponible');await expect(page.locator('#aging-export')).not.toHaveAttribute('href',/.+/);await expect(page.locator('[data-aging-category="preparation"] strong')).toHaveText('2');
 });
