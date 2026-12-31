@@ -14,6 +14,7 @@ test('Erplain BLs count independently of V3 presence, archive/simulation flags a
  assert.equal(report(s,'ready').total,1);assert.equal(report(s,'ready').rows[0].orderId,null);
  assert.equal(report(s).rows[0].orderId,'local');assert.equal(report(s,'preparation',1).total,2);assert.equal(report(s,'preparation',3).total,0);
  assert.equal(report(s).rows[0].ageHours,60);assert.match(report(s).rows[0].basis,/Création du BL Erplain/);
+ assert.equal(report(s).rows[0].estimated,false);assert.equal(report(s).summary.preparation.estimated,0);
 });
 test('Amazon includes active BCs without BL, pending BLs on partially shipped BCs and pending parents; delivered BCs are excluded',()=>{
  const amazon=(id,patch={})=>bc(id,{account_representative:{id:100253,label:'Amazon .fr'},...patch});

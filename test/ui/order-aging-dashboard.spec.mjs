@@ -24,7 +24,7 @@ for(const [name,viewport] of [['desktop',{width:1440,height:1000}],['mobile',{wi
  await page.locator('#aging-days').fill('5');await expect(page.locator('[data-aging-category="preparation"] strong')).toHaveText('0');await expect(page.locator('[data-aging-category="ready"] strong')).toHaveText('0');await expect(page.locator('[data-aging-category="amazon"] strong')).toHaveText('0');
  await page.locator('[data-aging-category="amazon"]').click();await expect(page.locator('#aging-count')).toContainText('0 ligne');await expect(page.locator('#aging-export')).toHaveAttribute('href',/days=5/);
  await page.locator('#aging-refresh').click();await expect(page.locator('#aging-title')).toHaveText('Commandes non expédiées depuis 120 h');await expect(page.locator('#aging-days')).toHaveValue('5');
- await page.getByText('Comment le délai est-il calculé ?', {exact:true}).click();await expect(page.locator('.aging-method')).toContainText('ce délai est signalé comme estimé');
+ await page.getByText('Comment le délai est-il calculé ?', {exact:true}).click();await expect(page.locator('.aging-method')).toContainText('L’ancienneté correspond à l’âge du BL depuis sa création dans Erplain.');
  fs.mkdirSync('proofs',{recursive:true});await page.screenshot({path:'proofs/dashboard-48h-'+name+'.png',fullPage:true});
  const fits=await page.locator('#view-aging-dashboard').evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth+1);expect(fits).toBe(true);expect(calls.every(m=>m==='GET')).toBe(true);expect(errors).toEqual([]);
 });
