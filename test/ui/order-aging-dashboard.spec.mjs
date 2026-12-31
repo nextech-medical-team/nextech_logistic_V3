@@ -13,6 +13,7 @@ for(const [name,viewport] of [['desktop',{width:1440,height:1000}],['mobile',{wi
  await expect(page.locator('[data-aging-category="preparation"] strong')).toHaveText('17');await expect(page.locator('#aging-count')).toContainText('17 ligne');
  await page.locator('[data-aging-category="ready"]').click();await expect(page.locator('#aging-count')).toContainText('9 ligne');await expect(page.locator('#aging-rows')).toContainText('Prêt à livrer');await expect(page.locator('#aging-rows img')).toHaveCount(0);
  await page.locator('[data-aging-category="amazon"]').click();await expect(page.locator('#aging-count')).toContainText('13 ligne');
+ await expect(page.locator('[data-aging-category="amazon"]')).toContainText('Commandes à partir du 01/10/2026');
  await expect(page.locator('#aging-days')).toHaveValue('2');await expect(page.locator('#aging-days-hint')).toContainText('moins de 48 h sont exclues');
  await page.locator('#aging-search').fill('AGING-037');await expect(page.locator('#aging-count')).toContainText('1 ligne');await expect(page.locator('#aging-rows')).toContainText('AGING-037');await expect(page.locator('#aging-export')).toHaveAttribute('href',/category=amazon&days=2&search=AGING-037/);
  await page.evaluate(()=>{window.orderDetail=id=>{window.agingOpened=id;};});await page.getByRole('button',{name:'Ouvrir la commande',exact:true}).click();expect(await page.evaluate(()=>window.agingOpened)).toBe('age-37');
