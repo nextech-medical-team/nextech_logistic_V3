@@ -4,16 +4,16 @@ import {readErplainAging,projectErplainAging,erplainOrderAgingDashboard} from '.
 import {selectOrderAging} from '../src/order-aging-dashboard.mjs';
 const now=Date.parse('2026-12-30T16:00:00Z'),ago=h=>new Date(now-h*3600000).toISOString();
 const connection=(data,hasMorePages=false)=>({data,paginatorInfo:{hasMorePages}});
-const bc=(id='bc',patch={})=>({id,label:'BC-'+id,status:'active',external_reference:'ORDER-'+id,created_at:ago(100),dated_at:'2026-12-25',account_representative:{id:10,label:'Boutique'},customer:{label:'Client fictif'},shipping_address:{country:'FR'},shipping_orders:connection([]),...patch});
-const bl=(id='bl',status='in_preparation',hours=80,parent=bc())=>({id,label:'SHO-'+id,status,created_at:ago(hours),orders:connection([parent])});
+const bc=(id='bc',patch={})=>({id,label:'BC-'+id,status:'active',external_reference:'ORDER-'+id,created_at:ago(100),dated_at:'2026-12-29',account_representative:{id:10,label:'Boutique'},customer:{label:'Client fictif'},shipping_address:{country:'FR'},shipping_orders:connection([]),...patch});
+const bl=(id='bl',status='in_preparation',hours=36,parent=bc())=>({id,label:'SHO-'+id,status,created_at:ago(hours),orders:connection([parent])});
 const source=(bls=[],amazonOrders=[])=>({bls,amazonOrders,checkedAt:new Date(now).toISOString()});
 const report=(s,category='preparation',days=2)=>selectOrderAging(s,new URLSearchParams({category,days:String(days)}));
 test('Erplain BLs count independently of V3 presence, archive/simulation flags and local observation times',()=>{
- const s=projectErplainAging(source([bl('1'),bl('2'),bl('3','ready_to_ship',80,bc('absent'))]),[{id:'local',bc_id:'bc',archived:true,simulation:true,observed_since:ago(1)}],{now});
+ const s=projectErplainAging(source([bl('1'),bl('2'),bl('3','ready_to_ship',36,bc('absent'))]),[{id:'local',bc_id:'bc',archived:true,simulation:true,observed_since:ago(1)}],{now});
  assert.equal(report(s).summary.preparation.count,2);assert.equal(report(s).total,2);
  assert.equal(report(s,'ready').total,1);assert.equal(report(s,'ready').rows[0].orderId,null);
- assert.equal(report(s).rows[0].orderId,'local');assert.equal(report(s,'preparation',3).total,2);assert.equal(report(s,'preparation',4).total,0);
- assert.equal(report(s).rows[0].ageHours,80);assert.match(report(s).rows[0].basis,/Création du BL Erplain/);
+ assert.equal(report(s).rows[0].orderId,'local');assert.equal(report(s,'preparation',1).total,0);assert.equal(report(s,'preparation',3).total,2);
+ assert.equal(report(s).rows[0].ageHours,36);assert.match(report(s).rows[0].basis,/Création du BL Erplain/);
 });
 test('Amazon includes active BCs without BL, pending BLs on partially shipped BCs and pending parents; delivered BCs are excluded',()=>{
  const amazon=(id,patch={})=>bc(id,{account_representative:{id:100253,label:'Amazon .fr'},...patch});
@@ -53,12 +53,13 @@ test('Amazon API query limits the scan to unshipped quantities and accepts BCs w
   assert.deepEqual(v.where.AND[2].OR.map(p=>p.value),['not_shipped','partially_shipped']);
   return {Orders:connection([order])};
  }};
- const s=await readErplainAging(api);assert.equal(report(projectErplainAging(s,[],{now}),'amazon').total,1);
+ const s=await readErplainAging(api);assert.equal(report(projectErplainAging({...s,checkedAt:new Date(now).toISOString()},[],{now}),'amazon').total,1);
  order.shipping_status='shipped';await assert.rejects(readErplainAging(api),/hors du périmètre/);
 });
 test('concurrent category requests share one complete API read; later API failure preserves its timestamp and warns',async()=>{
- let verifies=0,queries=0,time=now,fail=false;
- const api={verify:async()=>{verifies++;},request:async q=>{queries++;if(fail)throw Error('Quota indisponible');return q.includes('V3DashboardPendingBls')?{ShippingOrders:connection([bl()])}:{Orders:connection([])};}};
+ let verifies=0,queries=0,time=Date.now(),fail=false;
+ const sample={...bl(),created_at:new Date(time-36*3600000).toISOString()};
+ const api={verify:async()=>{verifies++;},request:async q=>{queries++;if(fail)throw Error('Quota indisponible');return q.includes('V3DashboardPendingBls')?{ShippingOrders:connection([sample])}:{Orders:connection([])};}};
  const db={query:async q=>{assert.match(q,/^SELECT /);assert.doesNotMatch(q,/archived=false|simulation=false/);return {rows:[]};}};
  const read=erplainOrderAgingDashboard(db,api,{now:()=>time});
  const [a,b]=await Promise.all([read(new URLSearchParams()),read(new URLSearchParams('category=ready'))]);

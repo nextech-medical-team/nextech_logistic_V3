@@ -84,7 +84,7 @@ export function erplainOrderAgingDashboard(db,api,{ttlMs=60000,now=()=>Date.now(
  let cached,inflight;
  return async(params,options)=>{
   // Validate filters before any API call; never return local-only counts as live.
-  selectOrderAging({rows:[],summary:{preparation:{unknownDate:0},ready:{unknownDate:0},amazon:{unknownDate:0}}},params);
+  selectOrderAging({rows:[],checkedAt:new Date(now()).toISOString(),summary:{preparation:{unknownDate:0},ready:{unknownDate:0},amazon:{unknownDate:0}}},params);
   if(!cached||now()-cached.at>=ttlMs){
    if(!inflight)inflight=(async()=>{
     try{
