@@ -54,11 +54,11 @@ export function projectErplainAging(source,localOrders=[],{now=Date.now()}={}){
  const rows=[],unknown={preparation:0,ready:0,amazon:0},localByBc=new Map();
  for(const o of localOrders){const key=String(o.bc_id||'');if(!key)continue;const matches=localByBc.get(key)||[];matches.push(o);localByBc.set(key,matches);}
  const link=bcIds=>{const matches=new Map();for(const id of bcIds)for(const o of localByBc.get(String(id))||[])matches.set(o.id,o);return matches.size===1?[...matches.values()][0]:null;};
- const age=(value,category,basis)=>{const since=agingDate(value);if(since===null||since>now){unknown[category]++;return null;}return {since:new Date(since).toISOString(),ageHours:Math.floor((now-since)/HOUR),basis,estimated:true};};
+ const age=(value,category,basis)=>{const since=agingDate(value);if(since===null||since>now){unknown[category]++;return null;}return {since:new Date(since).toISOString(),ageHours:Math.floor((now-since)/HOUR),basis,estimated:false};};
  const pendingAmazon=new Map();
  for(const bl of source.bls){
   if(!pendingStatus.has(bl.status))continue;
-  const category=bl.status==='in_preparation'?'preparation':'ready',proof=age(bl.created_at,category,'Création du BL Erplain · entrée dans le statut inconnue');
+  const category=bl.status==='in_preparation'?'preparation':'ready',proof=age(bl.created_at,category,'Création du BL Erplain');
   const bcs=bl.orders.data,local=link(bcs.map(b=>b.id)),primary=bcs[0],address=bl.shipping_address||primary?.shipping_address||{};
   for(const bc of bcs)if(amazon(bc)&&!['cancelled','closed','unpublished'].includes(bc.status))pendingAmazon.set(String(bc.id),{bc,bls:[...(pendingAmazon.get(String(bc.id))?.bls||[]),bl]});
   if(!proof)continue;
