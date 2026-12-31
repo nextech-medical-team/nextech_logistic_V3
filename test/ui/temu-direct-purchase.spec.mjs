@@ -13,5 +13,7 @@ for(const width of [1366,390])test('order row opens the existing quote dialog wi
  await expect(page.locator('#temu-purchase-dialog')).toBeVisible();await expect(page.locator('#temu-preview')).toContainText('2.67');
  expect(quoted).toBe(1);expect(bought).toBe(0);await expect(page.locator('#view-orders')).toBeVisible();
  await expect(page.locator('#temu-batch-buy')).toBeDisabled();
+ await page.getByRole('button',{name:'Retour aux commandes',exact:true}).click();await expect(page.locator('#temu-purchase-dialog')).not.toBeVisible();await expect(page.locator('#view-orders')).toBeVisible();expect(bought).toBe(0);
+ await page.locator('#order-rows').getByRole('button',{name:'Acheter l’étiquette',exact:true}).click();await expect(page.locator('#temu-purchase-dialog')).toBeVisible();await expect(page.locator('#temu-batch-confirm')).toBeEnabled();
  await page.locator('#temu-batch-confirm').check();await page.locator('#temu-batch-buy').click();await expect.poll(()=>bought).toBe(1);
 });

@@ -247,3 +247,11 @@ test('refresh adding ordered keeps the existing request but a real quantity chan
  d.selection[0].quantity=2;
  assert.equal(matchesExistingBlRequest(order,d,s),false);
 });
+
+for(const [name,service] of [['standard',partialService],['preserved',preservedPartialService]])test(name+' associated BL keeps its explicit carrier without changing the parent route',async()=>fixture(async(db,api)=>{
+ const before=(await db.query('SELECT * FROM orders')).rows;
+ await queueExistingBlLabel(db,api,{id:'o',blId:'102',requestId:randomUUID(),carrier:'gls'},{email:'operator'});
+ let creates=0;const worker=service(db,'unused',{api,clients:{gls:async shipment=>{creates++;assert.equal(shipment.carrier,'gls');assert.equal(shipment.label_bl_id,'102');return {tracking:['GLS-TRACK'],documents:[Buffer.from('%PDF-1.4 synthetic').toString('base64')]};},gofoCreate:async()=>assert.fail('The explicitly selected GLS carrier must be retained')}});
+ await worker.run();await worker.run();assert.equal(creates,1);assert.equal((await db.query('SELECT status FROM partial_deliveries')).rows[0].status,'ready');
+ assert.deepEqual((await db.query('SELECT * FROM orders')).rows,before);
+}));

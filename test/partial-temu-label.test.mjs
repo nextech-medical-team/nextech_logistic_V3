@@ -21,7 +21,7 @@ async function fixture(){
  for(const [id,sku] of [['s1','BOX'],['s2','B'],['s3','REMAINDER']])await e.query('INSERT INTO lines VALUES($1,$2,$1,$3,null,1,null,$4)',[id,'o',sku,JSON.stringify({temuOrderSn:id,marketplaceQuantity:1})]);
  await e.exec("INSERT INTO products VALUES('BOX',0.005),('B',0.005)");
  await e.query("INSERT INTO partial_deliveries(id,order_id,request_id,status,stage,selection,bl,label_choice,environment,carrier) VALUES('d','o','request','bl_only','bl_only',$1,$2,'bl_only_temu','production','temu')",[JSON.stringify(selection),JSON.stringify(bl)]);
- let providerStatus='pending',packages=[],lostBuy=false,readFailure=false,documentPending=false,amount=2.40;const calls=[],erplainCalls=[];
+ let providerStatus='pending',packages=[],lostBuy=false,readFailure=false,documentPending=false,amount=2.40;let extraOffers=[];const calls=[],erplainCalls=[];
  const detail=()=>({parentOrderMap:{parentOrderSn:ref,parentOrderStatus:2,orderPaymentType:'PPD',expectShipLatestTime:Math.floor(Date.now()/1000)+100000},orderList:['s1','s2','s3'].map(orderSn=>({orderSn,quantity:1,orderPaymentType:'PPD',packageSnInfo:packages.map(packageSn=>({packageSn}))}))});
  const parcel=()=>({packageSn:'PK-123',shippingLabelStatus:1,trackingNumber:'TRACK',shippingCompanyName:'Partner',orderSendInfoList:[{parentOrderSn:ref,orderSn:'s1',quantity:1},{parentOrderSn:ref,orderSn:'s2',quantity:1}]});let parcelList=[parcel()];
  const api={canBuy:true,read:async(type,args)=>{calls.push({type,args});if(readFailure)throw Error('TEMU HTTP 429');
@@ -29,14 +29,14 @@ async function fixture(){
   if(type==='bg.logistics.shipment.v2.get')return {shipmentInfoDTO:packages.map(packageSn=>({packageSn,parentOrderSn:ref}))};
   if(type==='bg.logistics.shipment.result.get')return {packageInfoResultList:parcelList};
   if(type==='bg.logistics.warehouse.list.get')return {warehouseList:[{warehouseId:'W',defaultWarehouse:true}]};
-  if(type==='bg.logistics.shippingservices.get')return {onlineChannelDtoList:[{channelId:11,shipCompanyId:22,estimatedAmount:String(amount),estimatedCurrencyCode:'EUR',shipCompanyName:'Partner'}]};
+  if(type==='bg.logistics.shippingservices.get')return {onlineChannelDtoList:[{channelId:11,shipCompanyId:22,estimatedAmount:String(amount),estimatedCurrencyCode:'EUR',shipCompanyName:'Partner'},...extraOffers]};
   if(type==='bg.logistics.shipment.document.get')return {shippingLabelUrlList:documentPending?[]:[{packageSn:'PK-123',documentType:'SHIPPING_LABEL_PDF',url:'https://example.invalid/label.pdf'}]};
   assert.fail(type);
  },buy:async request=>{calls.push({type:'buy',request});packages=['PK-123'];if(lostBuy)throw Error('timeout after supplier accepted');return {packageSnList:packages};},pdf:async()=>{calls.push({type:'pdf'});return Buffer.from('%PDF-1.4 preserved supplier');}};
  const erplain={request:async(q,v)=>{erplainCalls.push({q,v});if(q.startsWith('mutation')){assert.equal(providerStatus,'pending');assert.deepEqual(Object.keys(v.input).sort(),['label','status']);providerStatus='ready_to_ship';return {UpdateShippingOrder:{...bl,status:providerStatus}};}return {ShippingOrder:{...bl,status:providerStatus}};}};
  const service=partialTemuLabelService(db,{partialApi:async(reference,id)=>{assert.equal(reference,ref);assert.equal(id,'d');return api;}},erplain,{preserveLabels:async()=>{}});
  const row=async()=>(await e.query("SELECT * FROM partial_deliveries WHERE id='d'")).rows[0];
- return {e,db,api,service,row,calls,erplainCalls,detail,parcel,erplain,setStatus:x=>providerStatus=x,setPackages:x=>packages=x,setParcels:x=>parcelList=x,setLostBuy:x=>lostBuy=x,setReadFailure:x=>readFailure=x,setDocumentPending:x=>documentPending=x,setAmount:x=>amount=x};
+ return {e,db,api,service,row,calls,erplainCalls,detail,parcel,erplain,setStatus:x=>providerStatus=x,setPackages:x=>packages=x,setParcels:x=>parcelList=x,setLostBuy:x=>lostBuy=x,setReadFailure:x=>readFailure=x,setDocumentPending:x=>documentPending=x,setAmount:x=>amount=x,setOffers:x=>extraOffers=x};
 }
 
 test('published partial BL chains status-only ready and an exact TEMU quote; no stock/BC/mapping gate or purchase',async()=>{const f=await fixture();try{
@@ -130,3 +130,19 @@ test('document refresh cannot replace a selection while its TEMU purchase is in 
 
 test('status changed after quote blocks purchase without persisting an attempt',async()=>{for(const status of ['cancelled','shipped','delivered','completed']){const f=await fixture();try{await f.service.advance('d');const plan=(await f.row()).temu_label.plan;f.setStatus(status);await assert.rejects(f.service.buy('d',plan.id,plan.amount,true),/annulé ou déjà expédié/);assert(!f.calls.some(c=>c.type==='buy'));assert.equal((await f.row()).temu_label.attemptId,undefined);}finally{await f.e.close();}}});
 test('source status is rechecked after label preservation before ready mutation',async()=>{let status='pending',mutations=0;const api={request:async q=>{if(q.startsWith('mutation'))mutations++;return {ShippingOrder:{...bl,status}};}};await assert.rejects(readyPartialBl(api,bl,{beforeChange:async()=>{status='in_preparation';}}),/interdit/);assert.equal(mutations,0);});
+
+test('selected TEMU service is retained when revalidating the confirmed purchase',async()=>{const f=await fixture();try{
+ f.setOffers([{channelId:12,shipCompanyId:23,estimatedAmount:'3.70',estimatedCurrencyCode:'EUR',shipCompanyName:'Other carrier'}]);
+ await f.service.advance('d',12);const plan=(await f.row()).temu_label.plan;
+ assert.equal(plan.channelId,12);assert.equal(plan.amount,3.7);assert.equal(plan.offers.length,2);
+ await f.service.buy('d',plan.id,plan.amount,true);
+ assert.equal(f.calls.find(call=>call.type==='buy').request.sendRequestList[0].channelId,12);
+ await assert.rejects(f.service.advance('d',-1),/Service invalide/);
+}finally{await f.e.close();}});
+
+test('externally recovered BL quantities are reread and a changed parcel cannot reach purchase',async()=>{
+ const line={id:'11',parent_id:'10',quantity:30,variant:{id:'20'}};
+ const recovered={id:'50',label:'SHO00000050',status:'ready_to_ship',recoveredLabelSource:true,line_items:[line]};
+ let writes=0;const api={request:async query=>{assert.match(query,/line_items/);if(query.startsWith('mutation'))writes++;return {ShippingOrder:{...recovered,line_items:[{...line,quantity:31}]}};}};
+ await assert.rejects(readyPartialBl(api,recovered),/quantités du BL récupéré modifiés/);assert.equal(writes,0);
+});

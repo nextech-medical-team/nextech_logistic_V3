@@ -2,6 +2,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {readErplainDocuments,assertDocumentIdle} from './erplain-document-read.mjs';
 import {suspensionBlock} from './order-suspension.mjs';
 import {withShipmentLock} from './shipment-lock.mjs';
+import {erplainTransportChannel} from './erplain-label-required.mjs';
 
 export function existingBlShipment(o,bc,blId){
  const blocked=suspensionBlock(o);if(blocked)throw Error(blocked);
@@ -41,11 +42,13 @@ export async function readExistingBlShipment(db,api,o,blId){
 }
 
 // A separate carrier shipment for an existing BL. No Erplain or stock mutation.
-export async function queueExistingBlLabel(db,api,{id,blId,requestId},user){
+export async function queueExistingBlLabel(db,api,{id,blId,requestId,carrier},user){
  if(typeof id!=='string'||typeof blId!=='string'||!blId||!/^[a-f0-9-]{36}$/i.test(requestId||'')||!user?.email)throw Error('Commande, BL et identifiant de demande requis');
+ if(carrier!==undefined&&!['gls','gls_pharma','gofo'].includes(carrier))throw Error('Transporteur de BL associé invalide');
  return withShipmentLock(async()=>{
   const o=(await db.query('SELECT * FROM orders WHERE id=$1',[id])).rows[0];
   if(!o)throw Error('Commande introuvable');
+  if(carrier&&erplainTransportChannel(o)==='tender'&&carrier!=='gls_pharma')throw Error('Appels d’offres : GLS PHARMA requis');
   const previous=(await db.query('SELECT * FROM partial_deliveries WHERE request_id=$1 OR bl->>\'id\'=$2',[requestId,blId])).rows;
   let recovered=null;
   if(previous.length){
@@ -56,13 +59,15 @@ export async function queueExistingBlLabel(db,api,{id,blId,requestId},user){
   }
   await assertDocumentIdle(db,id);
   const shipment=await readExistingBlShipment(db,api,o,blId);
+  if(carrier==='gofo'&&String(shipment.address.country).toUpperCase()!=='FR')throw Error('GOFO : France uniquement');
+  if(carrier==='gls_pharma'&&String(shipment.address.country).toUpperCase()!=='FR')throw Error('GLS PHARMA : France uniquement');
   return db.transaction(async tx=>{
    const fresh=(await tx.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE',[id])).rows[0];
    if(JSON.stringify(fresh)!==JSON.stringify(o))throw Error('Commande modifiée pendant la lecture : relancer');
    await assertDocumentIdle(tx,id);
    if((await tx.query("SELECT 1 FROM orders WHERE id<>$1 AND erp_live->'bl'->>'id'=$2",[id,blId])).rows.length)throw Error('BL déjà utilisé par une autre commande');
    if((await tx.query("SELECT 1 FROM carrier_jobs WHERE order_id=$1 AND status IN ('pending','creating','awaiting_pdf','review') UNION ALL SELECT 1 FROM erp_live_jobs WHERE order_id=$1 AND status IN ('pending','processing')",[id])).rows.length)throw Error('Traitement en cours ou incertain : rapprocher avant un nouvel envoi');
-   const deliveryId=recovered?.id||randomUUID(),bl={...shipment.bl,labelRequest:{fingerprint:shipment.fingerprint,requestedBy:user.email}};
+   const deliveryId=recovered?.id||randomUUID(),bl={...shipment.bl,labelRequest:{fingerprint:shipment.fingerprint,requestedBy:user.email,...(carrier?{carrier}:{})}};
    if(recovered){
     const current=(await tx.query('SELECT * FROM partial_deliveries WHERE id=$1 FOR UPDATE',[deliveryId])).rows[0];
     if(JSON.stringify(current)!==JSON.stringify(recovered)||(await tx.query('SELECT 1 FROM partial_documents WHERE delivery_id=$1 LIMIT 1',[deliveryId])).rows.length)throw Error('Livraison récupérée modifiée ou étiquette existante : rapprocher avant lancement');

@@ -39,7 +39,17 @@ export function partialTemuLines(o,d,source,detail){
  return lines;
 }
 
-async function readCurrentPartialBl(api,bl){const r=await api.request('query V3PartialReadySource($id:ID!){ShippingOrder(id:$id){id label status}}',{id:String(bl.id)});const b=r.ShippingOrder;if(String(b?.id)!==String(bl.id)||b.label!==bl.label)throw Error('ERPLAIN · Statut du BL partiel non vérifiable');assertHistoricalBlNumber(b);if(['cancelled','shipped','delivered','completed'].includes(b.status))throw Object.assign(Error('ERPLAIN · BL annulé ou déjà expédié : aucun nouvel achat'),{code:'PARTIAL_BL_INACTIVE',observedBl:b});return b;}
+async function readCurrentPartialBl(api,bl){
+ const fields=bl.recoveredLabelSource?' line_items{id parent_id quantity variant{id}}':'';
+ const r=await api.request('query V3PartialReadySource($id:ID!){ShippingOrder(id:$id){id label status'+fields+'}}',{id:String(bl.id)}),b=r.ShippingOrder;
+ if(String(b?.id)!==String(bl.id)||b.label!==bl.label)throw Error('ERPLAIN · Statut du BL partiel non vérifiable');
+ assertHistoricalBlNumber(b);if(['cancelled','shipped','delivered','completed'].includes(b.status))throw Object.assign(Error('ERPLAIN · BL annulé ou déjà expédié : aucun nouvel achat'),{code:'PARTIAL_BL_INACTIVE',observedBl:b});
+ if(bl.recoveredLabelSource){
+  const shape=items=>JSON.stringify(items.filter(item=>item.variant).map(item=>[String(item.id),String(item.parent_id),String(item.variant.id),Number(item.quantity)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
+  if(!Array.isArray(b.line_items)||!Array.isArray(bl.line_items)||shape(b.line_items)!==shape(bl.line_items))throw Object.assign(Error('ERPLAIN · Articles ou quantités du BL récupéré modifiés : actualiser avant achat'),{code:'PARTIAL_BL_SOURCE_CHANGED'});
+ }
+ return b;
+}
 
 // Status-only operation: no BC/stock/quantity prerequisites and no stock writes.
 export async function readyPartialBl(api,bl,{beforeChange=async()=>{}}={}){
@@ -97,7 +107,7 @@ export function partialTemuLabelService(db,local,erplain,{enabled=()=>true,prese
   else await persist(d,'temu_wait',{nextAt:new Date(Date.now()+60000).toISOString()},'TEMU · PDF ou suivi en attente chez TEMU');
   return {status:d.status};
  }
- async function quote(o,d,api,detail,lines){
+ async function quote(o,d,api,detail,lines,channelId){
   const uncertain=(await db.query("SELECT id FROM partial_deliveries WHERE order_id=$1 AND id<>$2 AND temu_label->>'attemptId' IS NOT NULL AND coalesce(jsonb_array_length(temu_label->'packages'),0)=0",[o.id,d.id])).rows;
   if(uncertain.length)throw Error('TEMU · Achat d’une autre livraison partielle incertain : rapprochement requis');
   const old=(await db.query('SELECT status,attempt_id,packages FROM temu_label_jobs WHERE reference=$1',[o.reference])).rows[0];
@@ -111,23 +121,27 @@ export function partialTemuLabelService(db,local,erplain,{enabled=()=>true,prese
   const offered=await api.read('bg.logistics.shippingservices.get',{...base,shipOrderInfoList:lines,signatureOnDelivery:info.signature});const offers=[];
   for(const o of offered.onlineChannelDtoList||[])try{offers.push({...o,...offerParcel(o,base,info)});}catch{}
   offers.sort((a,b)=>a.amount-b.amount||a.channelId-b.channelId);if(!offers.length||new Set(offers.map(o=>o.currency)).size!==1)throw Error('TEMU · Aucun devis admissible dans une devise unique');
-  const offer=offers[0],request={sendType:0,shipLater:true,shipLaterLimitTime:String(info.hours),sendRequestList:[offer.parcel]};const plan={id:hash({request,amount:offer.amount,currency:offer.currency,identity:identity(d)}),amount:offer.amount,currency:offer.currency,request,expiresAt:Date.now()+600000,identity:identity(d),carrier:offer.shippingCompanyName||offer.shipCompanyName||offer.channelName||'TEMU'};
+  const offer=channelId===undefined?offers[0]:offers.find(offer=>Number(offer.channelId)===Number(channelId));
+  if(!offer)throw Error('TEMU · Service choisi indisponible : actualiser les offres');
+  const carrierName=offer=>offer.shippingCompanyName||offer.shipCompanyName||offer.channelName||'TEMU';
+  const request={sendType:0,shipLater:true,shipLaterLimitTime:String(info.hours),sendRequestList:[offer.parcel]};const plan={id:hash({request,amount:offer.amount,currency:offer.currency,identity:identity(d)}),amount:offer.amount,currency:offer.currency,channelId:offer.channelId,offers:offers.map(offer=>({channelId:offer.channelId,carrier:carrierName(offer),amount:offer.amount,currency:offer.currency})),request,expiresAt:Date.now()+600000,identity:identity(d),carrier:carrierName(offer)};
   await db.query('UPDATE partial_deliveries SET weight_kg=$2 WHERE id=$1',[d.id,weight]);return plan;
  }
- async function advance(id){return withShipmentLock(async()=>{
+ async function advance(id,channelId){return withShipmentLock(async()=>{
+  if(channelId!==undefined&&(!Number.isSafeInteger(Number(channelId))||Number(channelId)<=0))throw Error('TEMU · Service invalide');
   if(!enabled())return {status:'paused'};const {o,d}=await context(id);
-  let readyError=null;try{const bl=await readyPartialBl(erplain,d.bl,{beforeChange:()=>db.transaction(tx=>preserveLabels(tx,o))});d.bl=bl;await db.query('UPDATE partial_deliveries SET bl=$2 WHERE id=$1',[d.id,JSON.stringify(bl)]);}catch(e){readyError=e.message;if(e.observedBl){d.bl={...d.bl,...e.observedBl};await db.query('UPDATE partial_deliveries SET bl=$2 WHERE id=$1',[d.id,JSON.stringify(d.bl)]);}if(e.code==='PARTIAL_BL_INACTIVE'){await persist(d,'temu_ready_review',{readyError,nextAt:null},readyError);return {status:d.status,error:readyError};}}
+  let readyError=null;try{const bl=await readyPartialBl(erplain,d.bl,{beforeChange:()=>db.transaction(tx=>preserveLabels(tx,o))});d.bl=bl;await db.query('UPDATE partial_deliveries SET bl=$2 WHERE id=$1',[d.id,JSON.stringify(bl)]);}catch(e){readyError=e.message;if(e.observedBl){d.bl={...d.bl,...e.observedBl};await db.query('UPDATE partial_deliveries SET bl=$2 WHERE id=$1',[d.id,JSON.stringify(d.bl)]);}if(['PARTIAL_BL_INACTIVE','PARTIAL_BL_SOURCE_CHANGED'].includes(e.code)){await persist(d,'temu_ready_review',{readyError,nextAt:null},readyError);return {status:d.status,error:readyError};}}
   d.temu_label={...d.temu_label,readyError};
   try{const api=await supplier(o,d),{detail,lines}=await selection(o,d,api),parcels=await existing(o,d,api,detail,lines);if(parcels.length)return await recover(o,d,api,parcels);
    if(d.temu_label?.attemptId)throw Error('TEMU · Résultat d’achat incertain : aucun rachat, vérifier les colis fournisseur');
    if((await db.query('SELECT 1 FROM partial_documents WHERE delivery_id=$1 LIMIT 1',[d.id])).rows.length||d.tracking?.length||d.carrier_result)throw Error('Étiquette ou résultat existant : conserver et rapprocher sans nouvel achat');
-   const plan=await quote(o,d,api,detail,lines);await persist(d,'temu_confirm',{plan,nextAt:null},readyError);return {status:d.status,plan};
+   const plan=await quote(o,d,api,detail,lines,channelId??d.temu_label?.plan?.channelId);await persist(d,'temu_confirm',{plan,nextAt:null},readyError);return {status:d.status,plan};
   }catch(e){await persist(d,'temu_wait',{nextAt:new Date(Date.now()+60000).toISOString()},e.message);return {status:d.status,error:e.message};}
  },['stock-mutations']);}
  async function buy(id,planId,amount,confirmPurchase){return withShipmentLock(async()=>{
   if(confirmPurchase!==true)throw Error('Confirmation explicite de l’achat TEMU requise');if(!enabled())throw Error('Parcours TEMU suspendu');const {o,d}=await context(id),saved=d.temu_label?.plan;if(d.status!=='temu_confirm'||!saved||saved.id!==planId||saved.amount!==Number(amount)||saved.expiresAt<=Date.now()||saved.identity!==identity(d))throw Error('Devis absent, expiré ou livraison modifiée : actualiser');
   const api=await supplier(o,d);if(api.canBuy===false)throw Error('TEMU · Accès en lecture seule : achat indisponible');const {detail,lines}=await selection(o,d,api),parcels=await existing(o,d,api,detail,lines);if(parcels.length)return recover(o,d,api,parcels);
-  const current=await quote(o,d,api,detail,lines);if(current.id!==saved.id){await persist(d,'temu_confirm',{plan:current,nextAt:null},d.temu_label?.readyError);throw Error('Devis modifié : relire le nouveau montant');}
+  const current=await quote(o,d,api,detail,lines,saved.channelId);if(current.id!==saved.id){await persist(d,'temu_confirm',{plan:current,nextAt:null},d.temu_label?.readyError);throw Error('Devis modifié : relire le nouveau montant');}
   await readCurrentPartialBl(erplain,d.bl);
   const attemptId=randomUUID();await db.transaction(async tx=>{const locked=(await tx.query('SELECT * FROM partial_deliveries WHERE id=$1 FOR UPDATE',[id])).rows[0],order=(await tx.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE',[o.id])).rows[0];admissible(order,locked);if(identity(locked)!==saved.identity||locked.status!=='temu_confirm'||locked.temu_label?.attemptId||locked.temu_label?.plan?.id!==planId)throw Error('Achat déjà engagé ou livraison modifiée');
    const active=(await tx.query("SELECT order_id FROM erp_live_jobs WHERE order_id=$1 AND status='processing' UNION ALL SELECT order_id FROM correction_jobs WHERE order_id=$1 AND status IN ('applying','checking') UNION ALL SELECT order_id FROM resolution_jobs WHERE order_id=$1 AND status='running'",[o.id])).rows;if(active.length)throw Error('Traitement en cours : attendre sa fin avant achat');

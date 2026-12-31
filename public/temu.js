@@ -71,13 +71,13 @@ $('temu-batch-download').onclick=()=>{const refs=temuRows.filter(o=>temuSelected
 const temuPurchaseDialog=document.createElement('dialog');
 temuPurchaseDialog.id='temu-purchase-dialog';
 temuPurchaseDialog.setAttribute('aria-labelledby','temu-purchase-title');
-temuPurchaseDialog.innerHTML='<header><h2 id="temu-purchase-title">Achat d’étiquettes TEMU</h2><button id="temu-purchase-close" type="button">Fermer</button></header><p id="temu-purchase-message" role="status" aria-live="polite"></p><progress id="temu-purchase-progress" max="100" value="0" aria-label="Avancement de l’achat TEMU"></progress><div id="temu-preview"></div>';
+temuPurchaseDialog.innerHTML='<header><button id="temu-purchase-back" type="button" aria-label="Retour aux commandes">← Commandes</button><h2 id="temu-purchase-title">Achat d’étiquettes TEMU</h2><button id="temu-purchase-close" type="button">Fermer</button></header><p id="temu-purchase-message" role="status" aria-live="polite"></p><progress id="temu-purchase-progress" max="100" value="0" aria-label="Avancement de l’achat TEMU"></progress><div id="temu-preview"></div>';
 document.body.append(temuPurchaseDialog);
 let temuOfferTimer=null,temuPurchaseRows=[],temuPurchaseExcluded=[];
 function temuCanPurchase(){return ['admin','manager','operator'].includes(user?.role);}
 function temuOffersCurrent(){return temuPlans.length>0&&temuPlans.every(p=>Number(p.expiresAt)>Date.now());}
 function temuUpdatePurchaseControls(){
- $('temu-purchase-close').disabled=temuBusy;
+ $('temu-purchase-close').disabled=temuBusy;$('temu-purchase-back').disabled=temuBusy;
  const confirm=$('temu-batch-confirm'),buy=$('temu-batch-buy'),refresh=$('temu-refresh-offers'),expiry=$('temu-offer-expiry');
  const allowed=temuCanPurchase()&&temuPurchaseEnabled&&temuOffersCurrent();
  if(confirm){confirm.disabled=temuBusy||!allowed;if(!allowed)confirm.checked=false;}
@@ -87,6 +87,7 @@ function temuUpdatePurchaseControls(){
 }
 function temuClosePurchase(){if(temuBusy)return;temuPurchaseDialog.close();}
 $('temu-purchase-close').onclick=temuClosePurchase;
+$('temu-purchase-back').onclick=async()=>{if(temuBusy)return;temuClosePurchase();if(currentView!=='orders')await show('orders');};
 temuPurchaseDialog.addEventListener('cancel',e=>{if(temuBusy)e.preventDefault();});
 temuPurchaseDialog.addEventListener('close',()=>{clearInterval(temuOfferTimer);temuOfferTimer=null;temuPlans=[];$('temu-preview').textContent='';});
 function temuValidateOffer(p,reference){

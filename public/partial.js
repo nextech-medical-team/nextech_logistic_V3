@@ -143,6 +143,76 @@ document.addEventListener('click',async e=>{
 });
 
 const partialLabelDrafts=new Map(),partialLabelRows=new Map();
+const recoveredBlRows=new Map(),recoveredBlDeliveryIds=new Map();
+function recoveredBlLabelActions(d){
+ if(!['admin','manager','operator'].includes(user?.role)||!['pending','make_the_shipment','in_preparation','ready_to_ship'].includes(d.bl?.status))return '';
+ if(!d.display_only&&!(d.recovered_existing_bl&&d.label_choice==='bl_only_temu'))return '';
+ if(d.channel==='relay')return '';
+ recoveredBlRows.set(d.id,d);
+ return '<button type="button" data-recovered-bl-shipping="'+esc(d.id)+'">'+(d.documents?'Consulter l’étiquette':'Choisir le transporteur et créer l’étiquette')+'</button>';
+}
+const recoveredBlDialog=document.createElement('dialog');recoveredBlDialog.id='recovered-bl-label-dialog';
+recoveredBlDialog.setAttribute('aria-labelledby','recovered-bl-label-title');
+recoveredBlDialog.innerHTML='<header><button type="button" data-recovered-back aria-label="Retour aux commandes">← Commandes</button><h2 id="recovered-bl-label-title">Étiquette du BL Erplain</h2></header><p data-recovered-reference></p><p role="status" aria-live="polite" data-recovered-feedback></p><div data-recovered-content></div>';
+document.body.append(recoveredBlDialog);
+let recoveredBlContext=null,recoveredBlBusy=false,recoveredBlVersion=0;
+function recoveredBlFeedback(message){recoveredBlDialog.querySelector('[data-recovered-feedback]').textContent=message||'';}
+function recoveredBlSetBusy(busy){recoveredBlBusy=busy;recoveredBlDialog.querySelectorAll('button,select,input').forEach(el=>el.disabled=busy);}
+async function recoveredBlBack(){
+ if(recoveredBlBusy)return;recoveredBlVersion++;recoveredBlDialog.close();
+ if(currentView!=='orders')await show('orders');
+}
+recoveredBlDialog.querySelector('[data-recovered-back]').onclick=()=>recoveredBlBack().catch(error=>flash(error,true));
+recoveredBlDialog.addEventListener('cancel',event=>{if(recoveredBlBusy)event.preventDefault();else recoveredBlVersion++;});
+async function recoveredBlDelivery(){
+ const rows=await api('/api/partial/list?id='+encodeURIComponent(recoveredBlContext.order_id));
+ const delivery=rows.rows.find(row=>row.id===recoveredBlContext.deliveryId);
+ if(!delivery)throw Error('Livraison du BL introuvable');return delivery;
+}
+async function recoveredBlRenderTemu(){
+ const delivery=await recoveredBlDelivery(),content=recoveredBlDialog.querySelector('[data-recovered-content]'),plan=delivery.temu_label?.plan;
+ content.innerHTML='';
+ if(delivery.documents){
+  content.innerHTML='<p>Étiquette disponible.</p>'+Array.from({length:delivery.documents},(_,index)=>'<a class="pdf-link" target="_blank" rel="noopener" href="/api/partial/documents/'+encodeURIComponent(delivery.id)+'/'+index+'">PDF '+(index+1)+' ↗</a>').join('<br>');return;
+ }
+ if(delivery.status!=='temu_confirm'||!plan||delivery.temu_label?.attemptId){
+  content.innerHTML='<p>'+esc(delivery.error||partialStatusText(delivery))+'</p><button type="button" data-recovered-refresh>Actualiser l’étiquette</button>';
+  content.querySelector('[data-recovered-refresh]').onclick=()=>recoveredBlTemuAction(async()=>{await api('/api/partial/temu/refresh',{id:delivery.id});});if(recoveredBlBusy)recoveredBlSetBusy(true);return;
+ }
+ const offers=plan.offers?.length?plan.offers:[{channelId:plan.channelId,carrier:plan.carrier,amount:plan.amount,currency:plan.currency}];
+ content.innerHTML='<label>Transporteur<select data-recovered-service>'+offers.map(offer=>'<option value="'+esc(offer.channelId??'')+'" '+(String(offer.channelId)===String(plan.channelId)?'selected':'')+'>'+esc(offer.carrier+' · '+offer.amount+' '+offer.currency)+'</option>').join('')+'</select></label><p>Prix : <strong>'+esc(plan.amount+' '+plan.currency)+'</strong></p><label style="display:flex;gap:.5rem;align-items:center"><input style="width:18px;min-width:18px;flex:none" type="checkbox" data-recovered-confirm> Je confirme l’achat de cette étiquette au prix affiché.</label><button type="button" data-recovered-buy disabled>Confirmer et acheter l’étiquette</button>';
+ const confirm=content.querySelector('[data-recovered-confirm]'),buy=content.querySelector('[data-recovered-buy]');
+ confirm.onchange=()=>{buy.disabled=!confirm.checked||recoveredBlBusy||plan.expiresAt<=Date.now();};
+ content.querySelector('[data-recovered-service]').onchange=event=>recoveredBlTemuAction(async()=>{await api('/api/partial/temu/refresh',{id:delivery.id,channelId:Number(event.target.value)});});
+ buy.onclick=()=>{if(!confirm.checked||plan.expiresAt<=Date.now()||recoveredBlBusy)return;confirm.checked=false;return recoveredBlTemuAction(async()=>{await api('/api/partial/temu/buy',{id:delivery.id,planId:plan.id,amount:plan.amount,confirmPurchase:true});});};
+ if(recoveredBlBusy)recoveredBlSetBusy(true);
+}
+async function recoveredBlTemuAction(work){
+ if(recoveredBlBusy)return;const version=recoveredBlVersion;recoveredBlSetBusy(true);recoveredBlFeedback('Vérification de l’étiquette…');
+ try{await work();if(version!==recoveredBlVersion)return;await recoveredBlRenderTemu();recoveredBlFeedback('');await orders();}
+ catch(error){if(version===recoveredBlVersion){recoveredBlFeedback(displayErrorMessage(error));await recoveredBlRenderTemu().catch(()=>{});}}
+ finally{if(version===recoveredBlVersion){recoveredBlSetBusy(false);const confirm=recoveredBlDialog.querySelector('[data-recovered-confirm]'),buy=recoveredBlDialog.querySelector('[data-recovered-buy]');if(buy)buy.disabled=!confirm?.checked;}}
+}
+async function openRecoveredBlShipping(row){
+ if(recoveredBlBusy)return;const version=++recoveredBlVersion,key=row.order_id+':'+row.bl.id;recoveredBlContext={...row,deliveryId:row.display_only?recoveredBlDeliveryIds.get(key)||null:row.id};
+ if(dialog.open)dialog.close();recoveredBlDialog.querySelector('[data-recovered-reference]').textContent=row.reference+' · BL '+row.bl.label;
+ const content=recoveredBlDialog.querySelector('[data-recovered-content]');content.innerHTML='';recoveredBlFeedback('Lecture du BL et des étiquettes…');if(!recoveredBlDialog.open)recoveredBlDialog.showModal();
+ if(row.channel==='temu'){
+  recoveredBlSetBusy(true);
+  try{
+   if(!recoveredBlContext.deliveryId){const registered=await api('/api/erplain/bl/label',{id:row.order_id,blId:String(row.bl.id)});recoveredBlContext.deliveryId=registered.id;recoveredBlDeliveryIds.set(key,registered.id);}
+   if(!row.documents)await api('/api/partial/temu/refresh',{id:recoveredBlContext.deliveryId});
+   if(version!==recoveredBlVersion)return;await recoveredBlRenderTemu();recoveredBlFeedback('');await orders();
+  }catch(error){if(version===recoveredBlVersion)recoveredBlFeedback(displayErrorMessage(error));}
+  finally{if(version===recoveredBlVersion){recoveredBlSetBusy(false);const button=content.querySelector('[data-recovered-buy]');if(button)button.disabled=true;}}
+  return;
+ }
+ recoveredBlFeedback('');const country=String(row.bl.shipping_address?.country||row.address?.country||'').toUpperCase();
+ content.innerHTML='<form><label>Transporteur<select name="carrier"><option value="gls">GLS home</option><option value="gls_pharma" '+(country!=='FR'?'disabled':'')+'>GLS PHARMA</option><option value="gofo" '+(country!=='FR'?'disabled':'')+'>GOFO</option></select></label><label style="display:flex;gap:.5rem;align-items:center"><input style="width:18px;min-width:18px;flex:none" type="checkbox" name="confirmed" required> Je confirme la création de l’étiquette pour ce BL.</label><button type="submit">Créer l’étiquette</button></form>';
+ const requestId=crypto.randomUUID(),form=content.querySelector('form');let requested=false;
+ form.onsubmit=async event=>{event.preventDefault();if(recoveredBlBusy||requested||!form.reportValidity())return;recoveredBlSetBusy(true);try{const result=await api('/api/erplain/bl/label',{id:row.order_id,blId:String(row.bl.id),requestId,carrier:form.elements.carrier.value,confirmLabel:true});requested=true;recoveredBlFeedback(result.existing?'La demande d’étiquette existante est conservée. Vérifiez sa progression sur ce BL.':'Création de l’étiquette demandée. Le PDF apparaîtra sur ce BL.');await orders();}catch(error){recoveredBlFeedback(displayErrorMessage(error));}finally{recoveredBlSetBusy(false);if(requested)form.querySelectorAll('input,select,button').forEach(control=>control.disabled=true);}};
+}
+document.addEventListener('click',event=>{const button=event.target.closest('[data-recovered-bl-shipping]');if(!button)return;event.preventDefault();event.stopImmediatePropagation();const row=recoveredBlRows.get(button.dataset.recoveredBlShipping);if(row)openRecoveredBlShipping(row).catch(error=>flash(error,true));},true);
 function partialLabelTotal(d){return Math.max(d.documents||0,(d.tracking||[]).length)+(d.extra_parcels||[]).filter(p=>!['failed','cancelled'].includes(p.status)).length;}
 function partialExtraLabels(d){return (d.extra_parcels||[]).map(p=>p.status==='ready'?'<a class="pdf-link" href="/api/parcels/'+encodeURIComponent(p.id)+'/document" target="_blank" rel="noopener">▤ PDF PROD '+esc(p.parcel_index)+'/'+partialLabelTotal(d)+' ↗</a>':'<small>Colis '+esc(p.parcel_index)+' : '+esc(p.error||p.status)+'</small>').join('');}
 function partialLabelCountControl(d){

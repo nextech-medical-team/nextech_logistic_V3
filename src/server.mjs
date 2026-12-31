@@ -1,3 +1,5 @@
+import {registerRecoveredTemuBl} from './recovered-temu-bl.mjs';
+import {queueExistingBlLabel} from './existing-bl-label.mjs';
 import {agingCsv} from './order-aging-dashboard.mjs';
 import {erplainOrderAgingDashboard} from './order-aging-erplain.mjs';
 import {shopifyLabelsRequest,productLabelConfig} from "./shopify-custom-labels.mjs";
@@ -464,6 +466,7 @@ const server=http.createServer(async(req,res)=>{
       }
     }
     if(p==='/api/margins'&&req.method==='GET'){permitted(user,['admin','manager','operator']);json(res,200,await margins.get({reference:url.searchParams.get('reference')?.slice(0,150)||null}));return;}
+    if(p==='/api/erplain/bl/label'&&req.method==='POST'){permitted(user,['admin','manager','operator']);const b=await body(req),o=(await db.query('SELECT channel FROM orders WHERE id=$1',[b.id])).rows[0];if(!o)throw Error('Commande introuvable');if(o.channel!=='temu'&&b.confirmLabel!==true)throw Error('Confirmer la création de l’étiquette');const result=o.channel==='temu'?await registerRecoveredTemuBl(db,erplainAccount(directory,'live'),b,user):await queueExistingBlLabel(db,erplainAccount(directory,'live'),b,user);json(res,202,{...result,channel:o.channel});return;}
     if(p==='/api/carriers/from-bl'&&req.method==='POST'){permitted(user,['admin','manager','operator']);const b=await body(req);json(res,202,await queueLabelFromBl(db,b.id,user));return;}
     if(await labelTools({p,req,res,db,user,body,json,audit,permitted}))return;
     if(await verifyMissingOrders({p,req,res,user,permitted,body,json}))return;
@@ -533,7 +536,7 @@ const server=http.createServer(async(req,res)=>{
     if(p==='/api/partial/refresh'&&req.method==='POST'){permitted(user,operational);const b=await body(req);const result=await partialWorker.refresh(b.id);await audit(user,'partial.erplain_refreshed',{orderId:b.id,stockHolds:result.stockHolds.length});json(res,200,{message:result.message,stockHolds:result.stockHolds});return;}
     if(p==='/api/partial/prepare'&&req.method==='POST'){permitted(user,operational);const b=await body(req);const result=await partialWorker.prepare(b.id,b.selection,b.requestId,b.labelChoice??(b.replaceLabel===true?'replace':null));await audit(user,'partial.prepared',{orderId:b.id,deliveryId:result.id,replayed:result.replayed||false});json(res,202,result);return;}
     if(p==='/api/partial/cancel'&&req.method==='POST'){permitted(user,operational);const b=await body(req);const result=await cancelPartialDelivery(db,erplainAccount(directory,'live'),b);await audit(user,'partial.cancel',{orderId:b.id,deliveryId:b.deliveryId,blId:b.blId,...result});json(res,200,result);return;}
-    if(p==='/api/partial/temu/refresh'&&req.method==='POST'){permitted(user,operational);const b=await body(req);const result=await partialTemu.advance(b.id);await audit(user,'partial.temu_refreshed',{deliveryId:b.id,status:result.status});json(res,200,result);return;}
+    if(p==='/api/partial/temu/refresh'&&req.method==='POST'){permitted(user,operational);const b=await body(req);const result=await partialTemu.advance(b.id,b.channelId);await audit(user,'partial.temu_refreshed',{deliveryId:b.id,status:result.status});json(res,200,result);return;}
     if(p==='/api/partial/temu/buy'&&req.method==='POST'){permitted(user,operational);const b=await body(req);await audit(user,'partial.temu_purchase_requested',{deliveryId:b.id,planId:b.planId,amount:b.amount});json(res,200,await partialTemu.buy(b.id,b.planId,b.amount,b.confirmPurchase));return;}
     if(p==='/api/partial/retry'&&req.method==='POST'){permitted(user,operational);const b=await body(req);const result=await partialWorker.retry(b.id);await audit(user,'partial.retry',{deliveryId:b.id,...result});json(res,202,{ok:true,...result});return;}
     if(p==='/api/partial/visible'&&req.method==='POST'){
