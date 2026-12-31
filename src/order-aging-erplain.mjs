@@ -1,6 +1,8 @@
 import {agingDate,selectOrderAging} from './order-aging-dashboard.mjs';
 
 const HOUR=3600000;
+// Amazon backlog starts on the Erplain order date, not its later import date.
+const amazonStart=agingDate('2026-10-01');
 const pendingStatus=new Set(['in_preparation','ready_to_ship']);
 const sentStatus=new Set(['shipped','delivered','completed','closed']);
 const amazon=o=>String(o.account_representative?.id)==='100253'||/^amazon(?:\b|[ ._-])/i.test(o.account_representative?.label||'');
@@ -73,6 +75,7 @@ export function projectErplainAging(source,localOrders=[],{now=Date.now()}={}){
   const remainder=['not_shipped','partially_shipped'].includes(bc.shipping_status);
   if(!pending&&!remainder&&live.length&&live.every(b=>sentStatus.has(b.status)))continue;
   const proof=age(bc.dated_at||bc.created_at,'amazon',bc.dated_at?'Date de commande Erplain':'Création du BC Erplain');if(!proof)continue;
+  if(agingDate(proof.since)<amazonStart)continue;
   const local=link([bc.id]),address=bc.shipping_address||{},bls=pending?.bls||live.filter(b=>!sentStatus.has(b.status));
   rows.push({...proof,estimated:false,id:'erplain-amazon:'+id,orderId:local?.id||null,countKey:'bc:'+id,bcId:id,category:'amazon',status:bls[0]?.status||'without_bl',bl:bls.map(b=>b.label).join(', '),bc:bc.label,reference:bc.external_reference||bc.label,recipient:address.label||bc.customer?.label||'',country:address.country||'',manager:bc.account_representative?.label||'Amazon',channel:'amazon',blocker:'',suspended:false,erplainUrl:'https://go.erplain.app/sales/orders/'+encodeURIComponent(bc.id)+'/view/info'});
  }

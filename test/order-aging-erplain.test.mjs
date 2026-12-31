@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readErplainAging,projectErplainAging,erplainOrderAgingDashboard} from '../src/order-aging-erplain.mjs';
-import {selectOrderAging} from '../src/order-aging-dashboard.mjs';
+import {selectOrderAging,agingCsv} from '../src/order-aging-dashboard.mjs';
 const now=Date.parse('2026-12-30T16:00:00Z'),ago=h=>new Date(now-h*3600000).toISOString();
 const connection=(data,hasMorePages=false)=>({data,paginatorInfo:{hasMorePages}});
 const bc=(id='bc',patch={})=>({id,label:'BC-'+id,status:'active',external_reference:'ORDER-'+id,created_at:ago(100),dated_at:'2026-12-27',account_representative:{id:10,label:'Boutique'},customer:{label:'Client fictif'},shipping_address:{country:'FR'},shipping_orders:connection([]),...patch});
@@ -28,6 +28,25 @@ test('Amazon includes active BCs without BL, pending BLs on partially shipped BC
 test('unknown BL dates are visible in diagnostics, never substituted with the first local read',()=>{
  const a=bl('bad');a.created_at=null;const b=bl('future');b.created_at='2099-01-01';
  const r=report(projectErplainAging(source([a,b]),[],{now}));assert.equal(r.total,0);assert.equal(r.summary.preparation.unknownDate,2);
+});
+test('Amazon starts on 1 October 2026 by Erplain order date, including pending BL parents and the exact Paris midnight boundary',()=>{
+ const amazon=(id,patch={})=>bc(id,{account_representative:{id:100253,label:'Amazon .fr'},...patch});
+ const old=amazon('old',{dated_at:'2026-09-30',created_at:ago(50)});
+ const oldParent=amazon('old-parent',{dated_at:'2026-06-29'});
+ const october=amazon('october',{dated_at:'2026-10-01'});
+ const boundary=amazon('boundary',{dated_at:'2026-09-30T22:00:00Z'});
+ const before=amazon('before',{dated_at:'2026-09-30T21:59:59.999Z'});
+ const fallback=amazon('fallback',{dated_at:null,created_at:'2026-10-01T00:00:00+02:00'});
+ const recent=amazon('recent',{dated_at:ago(24)});
+ const s=projectErplainAging(source([bl('old-prep','in_preparation',80,oldParent),bl('old-ready','ready_to_ship',80,oldParent)],[old,october,boundary,before,fallback,recent]),[],{now});
+ const r=report(s,'amazon');
+ assert.deepEqual(new Set(r.rows.map(x=>x.bcId)),new Set(['october','boundary','fallback']));
+ assert.equal(r.summary.amazon.count,3);
+ const csv=agingCsv(report(s,'amazon'));assert.match(csv,/ORDER-october/);assert.doesNotMatch(csv,/ORDER-old|ORDER-before|ORDER-recent/);
+ assert.equal(report(s,'preparation').total,1);assert.equal(report(s,'ready').total,1);
+ assert.equal(report(s,'amazon',100).total,0);
+ assert.equal(report(s,'amazon',1).total,4);
+ assert.equal(report(s,'amazon',2).rows.some(x=>x.bcId==='recent'),false);
 });
 test('all root and nested relation pages are read before publishing an Erplain snapshot',async()=>{
  const calls=[],first=bl('first');first.orders=connection([bc('a')],true);
