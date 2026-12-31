@@ -54,12 +54,16 @@ export async function readErplainAging(api){
 }
 export function projectErplainAging(source,localOrders=[],{now=Date.now()}={}){
  const rows=[],unknown={preparation:0,ready:0,amazon:0},localByBc=new Map();
+ const refreshedBlStatuses=new Map(source.amazonOrders.flatMap(bc=>bc.shipping_orders?.data||[]).map(bl=>[String(bl.id),bl.status]));
  for(const o of localOrders){const key=String(o.bc_id||'');if(!key)continue;const matches=localByBc.get(key)||[];matches.push(o);localByBc.set(key,matches);}
  const link=bcIds=>{const matches=new Map();for(const id of bcIds)for(const o of localByBc.get(String(id))||[])matches.set(o.id,o);return matches.size===1?[...matches.values()][0]:null;};
  const age=(value,category,basis)=>{const since=agingDate(value);if(since===null||since>now){unknown[category]++;return null;}return {since:new Date(since).toISOString(),ageHours:Math.floor((now-since)/HOUR),basis,estimated:false};};
  const pendingAmazon=new Map();
  for(const bl of source.bls){
   if(!pendingStatus.has(bl.status))continue;
+  const refreshedStatus=refreshedBlStatuses.get(String(bl.id));
+  if(refreshedStatus==='cancelled'||sentStatus.has(refreshedStatus))continue;
+  if(bl.orders.data.length&&bl.orders.data.every(bc=>bc.status==='cancelled'))continue;
   const category=bl.status==='in_preparation'?'preparation':'ready',proof=age(bl.created_at,category,'Création du BL Erplain');
   const bcs=bl.orders.data,local=link(bcs.map(b=>b.id)),primary=bcs[0],address=bl.shipping_address||primary?.shipping_address||{};
   for(const bc of bcs)if(amazon(bc)&&!['cancelled','closed','unpublished'].includes(bc.status))pendingAmazon.set(String(bc.id),{bc,bls:[...(pendingAmazon.get(String(bc.id))?.bls||[]),bl]});
@@ -70,13 +74,17 @@ export function projectErplainAging(source,localOrders=[],{now=Date.now()}={}){
  for(const [id,{bc}] of pendingAmazon)if(!amazonCandidates.has(id))amazonCandidates.set(id,bc);
  for(const [id,bc] of amazonCandidates){
   if(!amazon(bc)||['cancelled','closed','unpublished'].includes(bc.status))continue;
-  const pending=pendingAmazon.get(id),deliveries=bc.shipping_orders?.data||[];
+  const deliveries=bc.shipping_orders?.data||[],currentStatuses=new Map(deliveries.map(b=>[String(b.id),b.status]));
+  // The BC's complete relation may be newer than the pending-BL scan. A BL
+  // cancelled in that relation must not reappear as a pending Amazon shipment.
+  const pending=(pendingAmazon.get(id)?.bls||[]).filter(b=>!currentStatuses.has(String(b.id))||pendingStatus.has(currentStatuses.get(String(b.id))));
   const live=deliveries.filter(b=>b.status!=='cancelled');
+  if(!pending.length&&deliveries.length&&!live.length)continue;
   const remainder=['not_shipped','partially_shipped'].includes(bc.shipping_status);
-  if(!pending&&!remainder&&live.length&&live.every(b=>sentStatus.has(b.status)))continue;
+  if(!pending.length&&!remainder&&live.length&&live.every(b=>sentStatus.has(b.status)))continue;
   const proof=age(bc.dated_at||bc.created_at,'amazon',bc.dated_at?'Date de commande Erplain':'Création du BC Erplain');if(!proof)continue;
   if(agingDate(proof.since)<amazonStart)continue;
-  const local=link([bc.id]),address=bc.shipping_address||{},bls=pending?.bls||live.filter(b=>!sentStatus.has(b.status));
+  const local=link([bc.id]),address=bc.shipping_address||{},bls=pending.length?pending:live.filter(b=>!sentStatus.has(b.status));
   rows.push({...proof,estimated:false,id:'erplain-amazon:'+id,orderId:local?.id||null,countKey:'bc:'+id,bcId:id,category:'amazon',status:bls[0]?.status||'without_bl',bl:bls.map(b=>b.label).join(', '),bc:bc.label,reference:bc.external_reference||bc.label,recipient:address.label||bc.customer?.label||'',country:address.country||'',manager:bc.account_representative?.label||'Amazon',channel:'amazon',blocker:'',suspended:false,erplainUrl:'https://go.erplain.app/sales/orders/'+encodeURIComponent(bc.id)+'/view/info'});
  }
  rows.sort((a,b)=>b.ageHours-a.ageHours||a.id.localeCompare(b.id));

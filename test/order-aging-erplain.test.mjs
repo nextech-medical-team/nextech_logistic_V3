@@ -29,6 +29,21 @@ test('unknown BL dates are visible in diagnostics, never substituted with the fi
  const a=bl('bad');a.created_at=null;const b=bl('future');b.created_at='2099-01-01';
  const r=report(projectErplainAging(source([a,b]),[],{now}));assert.equal(r.total,0);assert.equal(r.summary.preparation.unknownDate,2);
 });
+test('cancelled BCs and cancelled-only Amazon BLs are excluded without hiding active replacements or orders genuinely without BL',()=>{
+ const amazon=(id,patch={})=>bc(id,{account_representative:{id:100253,label:'Amazon .fr'},shipping_status:'not_shipped',...patch});
+ const cancelled=amazon('cancelled',{status:'cancelled'});
+ const cancelledOnly=amazon('cancelled-only',{shipping_orders:connection([{id:'c',label:'C',status:'cancelled'}])});
+ const stale=amazon('stale',{shipping_orders:connection([{id:'stale-bl',label:'STALE',status:'cancelled'}])});
+ const replacement=amazon('replacement',{shipping_orders:connection([{id:'old',label:'OLD',status:'cancelled'},{id:'new',label:'NEW',status:'in_preparation'}])});
+ const noBl=amazon('no-bl');
+ const s=projectErplainAging(source([bl('cancelled-prep','in_preparation',60,cancelled),bl('cancelled-ready','ready_to_ship',60,cancelled),bl('stale-bl','in_preparation',60,stale)],[cancelled,cancelledOnly,stale,replacement,noBl]),[],{now});
+ const r=report(s,'amazon');
+ assert.deepEqual(new Set(r.rows.map(x=>x.bcId)),new Set(['replacement','no-bl']));
+ assert.equal(r.summary.amazon.count,2);assert.equal(r.rows.find(x=>x.bcId==='replacement').bl,'NEW');
+ assert.equal(r.rows.find(x=>x.bcId==='no-bl').status,'without_bl');
+ assert.doesNotMatch(agingCsv(r),/ORDER-cancelled|ORDER-stale|OLD/);
+ assert.equal(report(s).total,0);assert.equal(report(s,'ready').total,0);
+});
 test('Amazon starts on 1 October 2026 by Erplain order date, including pending BL parents and the exact Paris midnight boundary',()=>{
  const amazon=(id,patch={})=>bc(id,{account_representative:{id:100253,label:'Amazon .fr'},...patch});
  const old=amazon('old',{dated_at:'2026-09-30',created_at:ago(50)});
